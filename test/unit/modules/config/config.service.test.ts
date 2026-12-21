@@ -69,11 +69,19 @@ describe("CrudConfigService", () => {
    isEncryptedValue: vi.fn(),
   } as any;
 
+  // TypeORM counts the open transaction and its savepoints in transactionDepth; Automator 5.4+ reads it
   const queryRunner = {
+   transactionDepth: 0,
    connect: vi.fn(),
-   startTransaction: vi.fn(),
-   commitTransaction: vi.fn(),
-   rollbackTransaction: vi.fn(),
+   startTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth += 1;
+   }),
+   commitTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth -= 1;
+   }),
+   rollbackTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth -= 1;
+   }),
    release: vi.fn(),
    manager: {
     getRepository: vi.fn().mockReturnValue({}),
