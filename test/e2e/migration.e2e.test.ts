@@ -91,14 +91,23 @@ describe("Migration E2E Tests", () => {
     getRepository: vi.fn().mockReturnValue({}),
    } as any;
 
-   mockQueryRunner = {
+   // TypeORM counts the open transaction and its savepoints in transactionDepth; Automator 5.4+ reads it
+   const queryRunner = {
+    transactionDepth: 0,
     connect: vi.fn().mockResolvedValue(undefined),
-    startTransaction: vi.fn().mockResolvedValue(undefined),
-    commitTransaction: vi.fn().mockResolvedValue(undefined),
-    rollbackTransaction: vi.fn().mockResolvedValue(undefined),
+    startTransaction: vi.fn(async () => {
+     queryRunner.transactionDepth += 1;
+    }),
+    commitTransaction: vi.fn(async () => {
+     queryRunner.transactionDepth -= 1;
+    }),
+    rollbackTransaction: vi.fn(async () => {
+     queryRunner.transactionDepth -= 1;
+    }),
     release: vi.fn().mockResolvedValue(undefined),
     manager: mockEntityManager,
-   } as any;
+   };
+   mockQueryRunner = queryRunner as any;
 
    // Create mocks
    mockDataSource = {

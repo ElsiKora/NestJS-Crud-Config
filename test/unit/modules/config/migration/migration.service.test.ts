@@ -58,14 +58,23 @@ describe("ConfigMigrationService", () => {
    transaction: vi.fn(),
   } as any;
 
-  mockQueryRunner = {
+  // TypeORM counts the open transaction and its savepoints in transactionDepth; Automator 5.4+ reads it
+  const queryRunner = {
+   transactionDepth: 0,
    manager: mockEntityManager,
    connect: vi.fn().mockResolvedValue(undefined),
-   startTransaction: vi.fn().mockResolvedValue(undefined),
-   commitTransaction: vi.fn().mockResolvedValue(undefined),
-   rollbackTransaction: vi.fn().mockResolvedValue(undefined),
+   startTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth += 1;
+   }),
+   commitTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth -= 1;
+   }),
+   rollbackTransaction: vi.fn(async () => {
+    queryRunner.transactionDepth -= 1;
+   }),
    release: vi.fn().mockResolvedValue(undefined),
-  } as any;
+  };
+  mockQueryRunner = queryRunner as any;
 
   mockDataSource = {
    createQueryRunner: vi.fn().mockReturnValue(mockQueryRunner),
@@ -623,6 +632,7 @@ describe("ConfigMigrationService", () => {
     dataSource: mockDataSource,
     isReleased: false,
     isTransactionActive: true,
+    transactionDepth: 1,
    });
    vi.mocked(mockMigrationService.getList).mockResolvedValue(createMockApiListResult([]));
    vi.mocked(mockMigrationService.create).mockResolvedValue(mockMigration);
@@ -668,6 +678,8 @@ describe("ConfigMigrationService", () => {
   );
 
   it("joins one existing owner without committing or releasing it", async () => {
+   // Automator wraps these methods on the query runner while an owner runs, so assert on the spies themselves
+   const { commitTransaction, release, rollbackTransaction } = mockQueryRunner;
    const scopeSpy = vi.spyOn(ApiFunctionTransactionScope, "runWithDataSource");
    try {
     await ApiFunctionTransactionScope.runWithDataSource(
@@ -676,14 +688,14 @@ describe("ConfigMigrationService", () => {
      async (ownerManager) => {
       await service.executeMigrations([mockMigrationDefinition], true, ownerManager);
       expect(mockMigrationDefinition.up).toHaveBeenCalledWith(mockConfigService, ownerManager);
-      expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
-      expect(mockQueryRunner.rollbackTransaction).not.toHaveBeenCalled();
-      expect(mockQueryRunner.release).not.toHaveBeenCalled();
+      expect(commitTransaction).not.toHaveBeenCalled();
+      expect(rollbackTransaction).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
      },
     );
     expect(scopeSpy).toHaveBeenCalledTimes(1);
-    expect(mockQueryRunner.commitTransaction).toHaveBeenCalledTimes(1);
-    expect(mockQueryRunner.release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
    } finally {
     scopeSpy.mockRestore();
    }
@@ -703,6 +715,8 @@ describe("ConfigMigrationService", () => {
   });
 
   it("passes the exact manager to down without opening another owner", async () => {
+   // Automator wraps these methods on the query runner while an owner runs, so assert on the spies themselves
+   const { commitTransaction } = mockQueryRunner;
    const scopeSpy = vi.spyOn(ApiFunctionTransactionScope, "runWithDataSource");
    try {
     await ApiFunctionTransactionScope.runWithDataSource(
@@ -715,7 +729,7 @@ describe("ConfigMigrationService", () => {
        ownerManager,
       );
       expect(mockMigrationDefinition.down).toHaveBeenCalledWith(mockConfigService, ownerManager);
-      expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
+      expect(commitTransaction).not.toHaveBeenCalled();
      },
     );
     expect(scopeSpy).toHaveBeenCalledTimes(1);
@@ -732,6 +746,8 @@ describe("ConfigMigrationService", () => {
    const historyFailure = new Error("The transaction cannot update FAILED history");
    mockMigrationDefinition.down = vi.fn().mockRejectedValue(originalFailure);
    vi.mocked(mockMigrationService.update).mockRejectedValue(historyFailure);
+   // Automator wraps these methods on the query runner while an owner runs, so assert on the spies themselves
+   const { commitTransaction, release, rollbackTransaction } = mockQueryRunner;
    const scopeSpy = vi.spyOn(ApiFunctionTransactionScope, "runWithDataSource");
 
    try {
@@ -748,9 +764,9 @@ describe("ConfigMigrationService", () => {
         );
        } catch (error) {
         expect(mockMigrationDefinition.down).toHaveBeenCalledWith(mockConfigService, ownerManager);
-        expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
-        expect(mockQueryRunner.rollbackTransaction).not.toHaveBeenCalled();
-        expect(mockQueryRunner.release).not.toHaveBeenCalled();
+        expect(commitTransaction).not.toHaveBeenCalled();
+        expect(rollbackTransaction).not.toHaveBeenCalled();
+        expect(release).not.toHaveBeenCalled();
         throw error;
        }
       },
@@ -765,9 +781,9 @@ describe("ConfigMigrationService", () => {
     expect(scopeSpy).toHaveBeenCalledTimes(1);
     expect(mockDataSource.createQueryRunner).toHaveBeenCalledTimes(1);
     expect(mockQueryRunner.startTransaction).toHaveBeenCalledTimes(1);
-    expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
-    expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
-    expect(mockQueryRunner.release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
    } finally {
     scopeSpy.mockRestore();
    }
