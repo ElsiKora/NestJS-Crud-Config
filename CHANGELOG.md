@@ -1,3 +1,13 @@
+# [6.0.0](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.1.0...v6.0.0) (2026-12-21)
+
+### Features
+
+- **config:** decrypt getList rows and derive keys without blocking ([69dcfa4](https://github.com/ElsiKora/NestJS-Crud-Config/commit/69dcfa410fcd8a9736f22cb30832771f8799f11d))
+
+### BREAKING CHANGES
+
+- **config:** CryptoUtility.encrypt() and CryptoUtility.decrypt() now return Promise<string>. CrudConfigService.getList() returns decrypted values for encrypted rows instead of stored ciphertext, fails if any row cannot be decrypted, and caches under config:list:v2:<section>:<environment>.
+
 # [5.1.0](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.0.0...v5.1.0) (2026-11-04)
 
 ### Features
