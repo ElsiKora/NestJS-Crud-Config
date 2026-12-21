@@ -28,9 +28,11 @@ async function readSection(configService: CrudConfigService): Promise<Map<string
 
 Code that relied on `getList()` returning stored ciphertext, for example to copy values between databases, now receives plain values. The generated REST routes are unchanged and still return stored values.
 
-## List cache key
+## The list cache now holds plain values
 
-With `useCache`, `getList()` caches under `config:list:v2:<section>:<environment>`, and the cached items hold plain values like the `get()` cache. 5.x cached stored ciphertext under `config:list:<section>:<environment>`. 6.0 never reads that key, so an entry left in a shared store such as Redis is never returned as plain values; it expires with its TTL. `set()` and `delete()` drop the new key.
+Before you upgrade, check whether `cacheOptions` is enabled and `getList()` is called with `useCache: true`. If so, 6.0 writes the decrypted values of the whole section to the cache; 5.x wrote ciphertext there. In a process-local cache they stay in memory. In a shared store such as Redis, everyone who can read the store can read them, and so can its backups. `get()` has always cached decrypted values. If the store must not hold secrets, call `get()` and `getList()` without `useCache` for those sections, or leave `cacheOptions` disabled.
+
+With `useCache`, `getList()` caches under `crud-config:list:["<section>","<environment>"]` (6.0.0 itself used `config:list:v2:<section>:<environment>`), and the cached items hold plain values like the `get()` cache. 5.x cached stored ciphertext under `config:list:<section>:<environment>`. 6.0 never reads that key, so an entry left in a shared store such as Redis is never returned as plain values; it expires with its TTL. `set()` and `delete()` drop the new key.
 
 ## `CryptoUtility` is asynchronous
 
@@ -48,6 +50,10 @@ async function roundTrip(cryptoUtility: CryptoUtility, key: string): Promise<str
 
 The scrypt parameters, the derived-key cache (`encryptionOptions.derivedKeyCacheMaxEntries`) and the stored `salt:iv:authTag:encryptedData` format are unchanged, so existing values need no migration. Applications that only use `CrudConfigService` need no change for this.
 
+Asynchronous derivation keeps the event loop free, but it does not make a derivation cheaper: every stored value has its own salt, so a first read still derives one key per encrypted value. Under a CPU limit below one core, reading a section takes about as long as in 5.x. Keep the default `UV_THREADPOOL_SIZE` there; a larger pool makes the derivations compete harder for the CPU limit and delays the event loop more.
+
 ## Errors keep their cause
 
 Each `InternalServerErrorException` that `CrudConfigService` builds from a caught error now carries it as `cause`: `CONFIGDATA_DECRYPTION_ERROR`, `CONFIGDATA_ENCRYPTION_ERROR`, and the `FETCHING_ERROR`, `FETCHING_LIST_ERROR`, `CREATING_ERROR` and `DELETING_ERROR` fallbacks. The message, the status and the response body are unchanged. Errors raised without a caught error, such as `CONFIGDATA_KEY_NOT_FOUND`, have no cause.
+
+If your application logs causes, read [Errors](/docs/nestjs-crud-config/api-reference/classes/crud-config-service#errors) first: the cause of a failed database write can contain the config value. This was already so in 5.x.

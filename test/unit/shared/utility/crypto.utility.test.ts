@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, scryptSync } from "node:crypto";
+import { inspect } from "node:util";
 import { Test } from "@nestjs/testing";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { TOKEN_CONSTANT } from "../../../../src/shared/constant/token.constant";
@@ -156,6 +157,22 @@ describe("CryptoUtility", () => {
    expect((error as Error).message).toBe(
     `Failed to decrypt value: ${((error as Error).cause as Error).message}`,
    );
+  });
+
+  it("names neither the stored value nor the encryption key in a failure or its cause", async () => {
+   const wrongKey = "wrong-encryption-key-in-clear-text";
+
+   for (const storedValue of [legacyCiphertext, "stored-value-that-is-not-encrypted"]) {
+    const error: unknown = await cryptoUtility
+     .decrypt(storedValue, wrongKey)
+     .catch((rejection: unknown) => rejection);
+    const printed: string = inspect(error, { depth: null, showHidden: true });
+
+    expect(error).toBeInstanceOf(Error);
+    expect(printed).not.toContain(wrongKey);
+    expect(printed).not.toContain(storedValue);
+    expect(printed).not.toContain("<Buffer");
+   }
   });
 
   it("keeps a failed key derivation as cause", async () => {
