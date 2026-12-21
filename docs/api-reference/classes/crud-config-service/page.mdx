@@ -19,11 +19,16 @@ export class CrudConfigService {
 
 `get()` and `getList()` return plain values: every row stored with `isEncrypted = true` is decrypted with `encryptionOptions.encryptionKey`. `getList()` reads a section in two statements (the section and its rows) and decrypts the rows concurrently. If any row cannot be decrypted the whole call fails with `CONFIGDATA_DECRYPTION_ERROR`; without an encryption key it fails with `CONFIGDATA_KEY_NOT_FOUND`.
 
-With `useCache`, `get()` caches under `config:<section>:<name>:<environment>` and `getList()` under `config:list:v2:<section>:<environment>`; both hold plain values. `set()` and `delete()` drop both keys.
+With `useCache`, `get()` caches under `crud-config:value:["<section>","<name>","<environment>"]` and `getList()` under `crud-config:list:["<section>","<environment>"]`; both hold plain values. `set()` and `delete()` drop both keys.
 
 ## Errors
 
 Every `InternalServerErrorException` built from a caught error (`CONFIGDATA_DECRYPTION_ERROR`, `CONFIGDATA_ENCRYPTION_ERROR`, and the `FETCHING_ERROR`, `FETCHING_LIST_ERROR`, `CREATING_ERROR` and `DELETING_ERROR` fallbacks) keeps that error as `cause`. `HttpException`s from the generated services are rethrown unchanged.
+
+Take care when you log causes:
+
+- The cause of `CONFIGDATA_DECRYPTION_ERROR` names neither the stored value nor the encryption key.
+- When a database write fails, the cause is usually TypeORM's `QueryFailedError`. Its `parameters` hold the bound values, including the config value: ciphertext with encryption on, the plain value with encryption off. The driver's `detail` can quote the row as well. Log the error's `name` and `code`, and leave out `parameters`, `detail` and `driverError`.
 
 ## Transaction contract
 

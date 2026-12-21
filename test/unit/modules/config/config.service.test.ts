@@ -140,7 +140,9 @@ describe("CrudConfigService", () => {
    });
 
    expect(result).toEqual(mockConfigData);
-   expect(cacheManager.get).toHaveBeenCalledWith("config:test-section:test-config:test");
+   expect(cacheManager.get).toHaveBeenCalledWith(
+    'crud-config:value:["test-section","test-config","test"]',
+   );
    expect(dataService.get).not.toHaveBeenCalled();
   });
 
@@ -498,16 +500,17 @@ describe("CrudConfigService", () => {
    expect(sectionService.create).not.toHaveBeenCalled();
   });
 
-  it("should drop the value and the v2 list cache entries", async () => {
+  it("should drop the value and the list cache entries", async () => {
    await service.set({
     section: "test-section",
     name: "test-config",
     value: "test-value",
    });
 
-   expect(cacheManager.del).toHaveBeenCalledWith("config:test-section:test-config:test");
-   expect(cacheManager.del).toHaveBeenCalledWith("config:list:v2:test-section:test");
-   expect(cacheManager.del).not.toHaveBeenCalledWith("config:list:test-section:test");
+   expect(cacheManager.del).toHaveBeenCalledWith(
+    'crud-config:value:["test-section","test-config","test"]',
+   );
+   expect(cacheManager.del).toHaveBeenCalledWith('crud-config:list:["test-section","test"]');
   });
 
   it("should keep the original error as cause of the set fallback", async () => {
@@ -615,15 +618,16 @@ describe("CrudConfigService", () => {
    });
   });
 
-  it("should drop the value and the v2 list cache entries", async () => {
+  it("should drop the value and the list cache entries", async () => {
    await service.delete({
     section: "test-section",
     name: "test-config",
    });
 
-   expect(cacheManager.del).toHaveBeenCalledWith("config:test-section:test-config:test");
-   expect(cacheManager.del).toHaveBeenCalledWith("config:list:v2:test-section:test");
-   expect(cacheManager.del).not.toHaveBeenCalledWith("config:list:test-section:test");
+   expect(cacheManager.del).toHaveBeenCalledWith(
+    'crud-config:value:["test-section","test-config","test"]',
+   );
+   expect(cacheManager.del).toHaveBeenCalledWith('crud-config:list:["test-section","test"]');
   });
  });
 
@@ -647,7 +651,7 @@ describe("CrudConfigService", () => {
    });
 
    expect(result).toEqual([mockConfigData]);
-   expect(cacheManager.get).toHaveBeenCalledWith("config:list:v2:test-section:test");
+   expect(cacheManager.get).toHaveBeenCalledWith('crud-config:list:["test-section","test"]');
    expect(dataService.getList).not.toHaveBeenCalled();
   });
 
@@ -660,7 +664,7 @@ describe("CrudConfigService", () => {
    });
 
    expect(cacheManager.set).toHaveBeenCalledWith(
-    "config:list:v2:test-section:test",
+    'crud-config:list:["test-section","test"]',
     [mockConfigData],
     configOptions.cacheOptions!.maxCacheTTL,
    );
@@ -762,14 +766,14 @@ describe("CrudConfigService", () => {
     expect((await list).map((item) => item.value)).toEqual(["test-value", "plain-a", "plain-b"]);
    });
 
-   it("should cache the decrypted items under the v2 list key", async () => {
+   it("should cache the decrypted items under the list key", async () => {
     vi.mocked(cacheManager.get).mockResolvedValueOnce(undefined);
 
     await service.getList({ section: "test-section", useCache: true });
 
-    expect(cacheManager.get).toHaveBeenCalledWith("config:list:v2:test-section:test");
+    expect(cacheManager.get).toHaveBeenCalledWith('crud-config:list:["test-section","test"]');
     expect(cacheManager.set).toHaveBeenCalledWith(
-     "config:list:v2:test-section:test",
+     'crud-config:list:["test-section","test"]',
      [
       expect.objectContaining({ name: "PLAIN", value: "test-value" }),
       expect.objectContaining({ name: "A", value: "plain-a" }),
@@ -883,6 +887,105 @@ describe("CrudConfigService", () => {
    );
 
    expect(sectionService.create).not.toHaveBeenCalled();
+  });
+ });
+
+ describe("cache key separation", () => {
+  let store: Map<string, unknown>;
+
+  beforeEach(() => {
+   store = new Map<string, unknown>();
+   vi.mocked(cacheManager.get).mockImplementation(async (key: string) => store.get(key));
+   vi.mocked(cacheManager.set).mockImplementation(async (key: string, value: unknown) => {
+    store.set(key, value);
+   });
+   vi.mocked(cacheManager.del).mockImplementation(async (key: string) => store.delete(key));
+   vi.mocked(sectionService.get).mockImplementation((async (options: any) => ({
+    ...mockSection,
+    id: options.where.name,
+    name: options.where.name,
+   })) as never);
+   vi.mocked(dataService.get).mockImplementation((async (options: any) => ({
+    ...mockConfigData,
+    name: options.where.name,
+    value: `${options.where.section.value}|${options.where.name}|${options.where.environment}`,
+   })) as never);
+  });
+
+  it.each([
+   [
+    { environment: "test", name: "c", section: "a:b" },
+    { environment: "test", name: "b:c", section: "a" },
+   ],
+   [
+    { environment: "c:d", name: "b", section: "a" },
+    { environment: "d", name: "b:c", section: "a" },
+   ],
+   [
+    { environment: "test", name: "b", section: "a%3Ab" },
+    { environment: "test", name: "b", section: "a:b" },
+   ],
+  ])("should not return the cached value of %o for %o", async (first, second) => {
+   await service.get({ ...first, useCache: true });
+   const result: IConfigData = await service.get({ ...second, useCache: true });
+
+   expect(result.value).toBe(`${second.section}|${second.name}|${second.environment}`);
+   expect(store.size).toBe(2);
+  });
+
+  it("should not return a cached list for a value of a section named list", async () => {
+   await service.getList({ environment: "test", section: "app", useCache: true });
+   const result: IConfigData = await service.get({
+    environment: "test",
+    name: "v2:app",
+    section: "list",
+    useCache: true,
+   });
+
+   expect(result.value).toBe("list|v2:app|test");
+  });
+
+  it("should not read an entry an older version left in a shared store", async () => {
+   const staleItems: Array<IConfigData> = [{ ...mockConfigData, value: "stale" }];
+   store.set("config:list:app:test", staleItems);
+   store.set("config:list:v2:app:test", staleItems);
+
+   const target = { environment: "test", section: "app", useCache: true };
+   const result: IConfigData = await service.get({ ...target, name: "app", section: "list" });
+   const items: Array<IConfigData> = await service.getList(target);
+
+   expect(result.value).toBe("list|app|test");
+   expect(items).toEqual([mockConfigData]);
+  });
+
+  it("should read a value whose name is not well-formed Unicode", async () => {
+   const result: IConfigData = await service.get({
+    environment: "test",
+    name: "\ud800",
+    section: "a",
+    useCache: true,
+   });
+
+   expect(result.value).toBe("a|\ud800|test");
+  });
+
+  it("should drop exactly the entries it cached for names with a separator", async () => {
+   const target = { environment: "test", name: "b:c", section: "a:x" };
+
+   for (const change of [
+    () => service.set({ ...target, value: "next" }),
+    () => service.delete(target),
+   ]) {
+    await service.get({ ...target, useCache: true });
+    await service.getList({ environment: "test", section: target.section, useCache: true });
+    await service.get({ environment: "test", name: "x:b:c", section: "a", useCache: true });
+    expect(store.size).toBe(3);
+
+    await change();
+
+    expect([...store.keys()]).toEqual(['crud-config:value:["a","x:b:c","test"]']);
+    store.clear();
+   }
   });
  });
 });

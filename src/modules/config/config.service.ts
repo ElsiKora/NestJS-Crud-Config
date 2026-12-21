@@ -85,7 +85,7 @@ export class CrudConfigService {
    await this.runWithEventManager(eventManager, () => this.dataService.delete({ id: data.id }));
 
    if (this.options?.cacheOptions?.isEnabled && this.cacheManager) {
-    const cacheKey: string = `config:${sectionName}:${name}:${finalEnvironment}`;
+    const cacheKey: string = this.getCacheKey(sectionName, name, finalEnvironment);
     const listCacheKey: string = this.getListCacheKey(sectionName, finalEnvironment);
 
     await Promise.all([this.cacheManager.del(cacheKey), this.cacheManager.del(listCacheKey)]);
@@ -125,7 +125,7 @@ export class CrudConfigService {
    useCache,
   }: IConfigGetOptions = options;
   const finalEnvironment: string = environment ?? this.options?.environment ?? "default";
-  const cacheKey: string = `config:${section}:${name}:${finalEnvironment}`;
+  const cacheKey: string = this.getCacheKey(section, name, finalEnvironment);
 
   try {
    // Check cache first if enabled
@@ -338,7 +338,7 @@ export class CrudConfigService {
    }
 
    if (this.options?.cacheOptions?.isEnabled && this.cacheManager) {
-    const cacheKey: string = `config:${sectionName}:${name}:${finalEnvironment}`;
+    const cacheKey: string = this.getCacheKey(sectionName, name, finalEnvironment);
     const listCacheKey: string = this.getListCacheKey(sectionName, finalEnvironment);
 
     await Promise.all([this.cacheManager.del(cacheKey), this.cacheManager.del(listCacheKey)]);
@@ -401,14 +401,26 @@ export class CrudConfigService {
  }
 
  /**
-  * Builds the cache key of a section's list. The v2 segment separates lists of plain values from
-  * lists of stored ciphertext that older versions may have left in a shared cache store.
+  * Builds the cache key of one value. The parts are written as JSON, so no character inside a part
+  * can make two different values share a key. The prefix differs from the "config:" of versions up
+  * to 6.0.0, so an entry one of them left in a shared cache store is never read.
+  * @param {string} sectionName The section name
+  * @param {string} name The configuration name
+  * @param {string} environment The resolved environment
+  * @returns {string} The cache key of the value
+  */
+ private getCacheKey(sectionName: string, name: string, environment: string): string {
+  return `crud-config:value:${JSON.stringify([sectionName, name, environment])}`;
+ }
+
+ /**
+  * Builds the cache key of a section's list, the same way as getCacheKey.
   * @param {string} sectionName The section name
   * @param {string} environment The resolved environment
   * @returns {string} The list cache key
   */
  private getListCacheKey(sectionName: string, environment: string): string {
-  return `config:list:v2:${sectionName}:${environment}`;
+  return `crud-config:list:${JSON.stringify([sectionName, environment])}`;
  }
 
  private async getOrCreateSection(

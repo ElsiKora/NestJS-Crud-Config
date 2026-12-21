@@ -105,7 +105,7 @@ CrudConfig creates each generated service through `createDynamicService()` and `
 CrudConfig 6 changes the read path. Peers, module options, generated routes, the database schema and the stored value format do not change:
 
 - `getList()` returns every encrypted row decrypted, like `get()`, in the same two statements; it fails with `CONFIGDATA_DECRYPTION_ERROR` (or `CONFIGDATA_KEY_NOT_FOUND`) if any row cannot be decrypted;
-- the `getList()` cache key is now `config:list:v2:<section>:<environment>` and the cached items hold plain values; entries left by 5.x under `config:list:<section>:<environment>` are never read;
+- the `getList()` cache key is now `crud-config:list:["<section>","<environment>"]` and the cached items hold plain values; entries left by 5.x under `config:list:<section>:<environment>` are never read;
 - `CryptoUtility.encrypt()` and `decrypt()` derive keys with asynchronous scrypt and return `Promise<string>`;
 - `InternalServerErrorException`s that `CrudConfigService` builds from a caught error keep it as `cause`; message and status are unchanged.
 
