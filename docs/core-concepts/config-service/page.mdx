@@ -5,7 +5,7 @@
 Typical operations:
 
 - `get` — read a single value
-- `getList` — list values in a section / environment
+- `getList` — list values in a section / environment, decrypted like `get`
 - `set` — upsert value
 - `delete` — delete value
 
@@ -66,7 +66,11 @@ Caching is controlled by:
 
 ## Encryption
 
-When `encryptionOptions.isEnabled` is enabled, values are encrypted on `set()` and decrypted automatically on `get()`/`getList()` when `isEncrypted` is true.
+When `encryptionOptions.isEnabled` is enabled, values are encrypted on `set()` and decrypted automatically on `get()`/`getList()` when `isEncrypted` is true. `getList()` decrypts the rows of a section concurrently after reading them in two statements, and fails as a whole if any row cannot be decrypted.
+
+## Errors
+
+Errors the service builds from a caught error keep it as `cause`, for example `CONFIGDATA_DECRYPTION_ERROR` keeps the `CryptoUtility` error. Message and status stay the same.
 
 ## Transaction ownership
 

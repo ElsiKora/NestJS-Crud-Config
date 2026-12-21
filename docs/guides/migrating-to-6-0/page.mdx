@@ -1,0 +1,53 @@
+# Migrating to 6.0
+
+CrudConfig 6 changes the read path: key derivation no longer blocks the event loop, `getList()` returns decrypted values, and errors keep their cause. Peers, module options, generated routes, the database schema, the stored value format and the transaction contract do not change.
+
+## `getList()` returns decrypted values
+
+`getList()` now decrypts every row stored with `isEncrypted = true`, the same way `get()` does. A section still costs two statements, the section lookup and the list; the rows are decrypted concurrently.
+
+|  | 5.x | 6.0 |
+| --- | --- | --- |
+| `value` of an encrypted row | stored ciphertext | plain value |
+| Encrypted row without `encryptionKey` | returned as stored | rejects with `CONFIGDATA_KEY_NOT_FOUND` |
+| Row that fails to decrypt | returned as stored | the whole call rejects with `CONFIGDATA_DECRYPTION_ERROR` |
+
+Code that read a section with `getList()` and then called `get()` per row to decrypt can use the `getList()` result directly:
+
+```typescript copy
+import type { IConfigData } from "@elsikora/nestjs-crud-config";
+
+import { CrudConfigService } from "@elsikora/nestjs-crud-config";
+
+async function readSection(configService: CrudConfigService): Promise<Map<string, string>> {
+ const items: Array<IConfigData> = await configService.getList({ section: "api-settings" });
+
+ return new Map(items.map((item: IConfigData) => [item.name, item.value]));
+}
+```
+
+Code that relied on `getList()` returning stored ciphertext, for example to copy values between databases, now receives plain values. The generated REST routes are unchanged and still return stored values.
+
+## List cache key
+
+With `useCache`, `getList()` caches under `config:list:v2:<section>:<environment>`, and the cached items hold plain values like the `get()` cache. 5.x cached stored ciphertext under `config:list:<section>:<environment>`. 6.0 never reads that key, so an entry left in a shared store such as Redis is never returned as plain values; it expires with its TTL. `set()` and `delete()` drop the new key.
+
+## `CryptoUtility` is asynchronous
+
+`CryptoUtility.encrypt()` and `decrypt()` derive keys with asynchronous scrypt and return `Promise<string>`. Await them:
+
+```typescript copy
+import { CryptoUtility } from "@elsikora/nestjs-crud-config";
+
+async function roundTrip(cryptoUtility: CryptoUtility, key: string): Promise<string> {
+ const encrypted: string = await cryptoUtility.encrypt("secret", key);
+
+ return await cryptoUtility.decrypt(encrypted, key);
+}
+```
+
+The scrypt parameters, the derived-key cache (`encryptionOptions.derivedKeyCacheMaxEntries`) and the stored `salt:iv:authTag:encryptedData` format are unchanged, so existing values need no migration. Applications that only use `CrudConfigService` need no change for this.
+
+## Errors keep their cause
+
+Each `InternalServerErrorException` that `CrudConfigService` builds from a caught error now carries it as `cause`: `CONFIGDATA_DECRYPTION_ERROR`, `CONFIGDATA_ENCRYPTION_ERROR`, and the `FETCHING_ERROR`, `FETCHING_LIST_ERROR`, `CREATING_ERROR` and `DELETING_ERROR` fallbacks. The message, the status and the response body are unchanged. Errors raised without a caught error, such as `CONFIGDATA_KEY_NOT_FOUND`, have no cause.

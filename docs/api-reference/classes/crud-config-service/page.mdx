@@ -15,6 +15,16 @@ export class CrudConfigService {
 }
 ```
 
+## Reads
+
+`get()` and `getList()` return plain values: every row stored with `isEncrypted = true` is decrypted with `encryptionOptions.encryptionKey`. `getList()` reads a section in two statements (the section and its rows) and decrypts the rows concurrently. If any row cannot be decrypted the whole call fails with `CONFIGDATA_DECRYPTION_ERROR`; without an encryption key it fails with `CONFIGDATA_KEY_NOT_FOUND`.
+
+With `useCache`, `get()` caches under `config:<section>:<name>:<environment>` and `getList()` under `config:list:v2:<section>:<environment>`; both hold plain values. `set()` and `delete()` drop both keys.
+
+## Errors
+
+Every `InternalServerErrorException` built from a caught error (`CONFIGDATA_DECRYPTION_ERROR`, `CONFIGDATA_ENCRYPTION_ERROR`, and the `FETCHING_ERROR`, `FETCHING_LIST_ERROR`, `CREATING_ERROR` and `DELETING_ERROR` fallbacks) keeps that error as `cause`. `HttpException`s from the generated services are rethrown unchanged.
+
 ## Transaction contract
 
 `set()` without `eventManager` owns the named `crud-config-set` Automator transaction. A provided `eventManager` must be the exact manager already bound to an active Automator owner; it joins that owner and does not establish context for an arbitrary TypeORM manager.

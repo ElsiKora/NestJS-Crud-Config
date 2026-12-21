@@ -169,6 +169,21 @@ async function runScenario(
    ["API_KEY", MIGRATED_NAME],
   );
 
+  // getList returns encrypted rows decrypted, also from the cache
+  for (let read: number = 0; read < 2; read++) {
+   const listed: Array<IConfigData> = await configService.getList({
+    environment: ENVIRONMENT,
+    section: SECTION,
+    useCache: true,
+   });
+   const apiKey: IConfigData | undefined = listed.find(
+    (item: IConfigData) => item.name === "API_KEY",
+   );
+
+   assert.equal(apiKey?.isEncrypted, true);
+   assert.equal(apiKey?.value, "plain-secret");
+  }
+
   // Generated routes from Automator 5
   const section: IResponse = await request(baseUrl, "POST", "/smoke/sections", {
    description: "created over http",

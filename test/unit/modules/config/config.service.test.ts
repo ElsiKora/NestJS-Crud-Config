@@ -150,7 +150,7 @@ describe("CrudConfigService", () => {
    const encryptedData = { ...mockConfigData, value: encryptedValue, isEncrypted: true };
 
    vi.mocked(dataService.get).mockResolvedValueOnce(encryptedData);
-   vi.mocked(cryptoUtility.decrypt).mockReturnValue(decryptedValue);
+   vi.mocked(cryptoUtility.decrypt).mockResolvedValue(decryptedValue);
 
    configOptions.encryptionOptions!.isEnabled = true;
 
@@ -172,12 +172,56 @@ describe("CrudConfigService", () => {
 
    configOptions.encryptionOptions!.encryptionKey = undefined as any;
 
+   const error: unknown = await service
+    .get({
+     section: "test-section",
+     name: "test-config",
+    })
+    .catch((rejection: unknown) => rejection);
+
+   expect(error).toBeInstanceOf(InternalServerErrorException);
+   expect((error as Error).cause).toBeUndefined();
+  });
+
+  it("should keep the crypto error as cause of a decryption error", async () => {
+   const decryptionError = new Error("Failed to decrypt value: bad tag");
+   vi.mocked(dataService.get).mockResolvedValueOnce({ ...mockConfigData, isEncrypted: true });
+   vi.mocked(cryptoUtility.decrypt).mockRejectedValueOnce(decryptionError);
+
+   const error: unknown = await service
+    .get({
+     section: "test-section",
+     name: "test-config",
+    })
+    .catch((rejection: unknown) => rejection);
+
+   expect(error).toBeInstanceOf(InternalServerErrorException);
+   expect(error).toMatchObject({
+    cause: decryptionError,
+    message: "CONFIGDATA_DECRYPTION_ERROR",
+    status: 500,
+   });
+   expect((error as InternalServerErrorException).getResponse()).toEqual({
+    error: "Internal Server Error",
+    message: "CONFIGDATA_DECRYPTION_ERROR",
+    statusCode: 500,
+   });
+  });
+
+  it("should keep the original error as cause of a fetching error", async () => {
+   const databaseError = new Error("Database error");
+   vi.mocked(dataService.get).mockRejectedValueOnce(databaseError);
+
    await expect(
     service.get({
      section: "test-section",
      name: "test-config",
     }),
-   ).rejects.toThrow(InternalServerErrorException);
+   ).rejects.toMatchObject({
+    cause: databaseError,
+    message: "CONFIGDATA_FETCHING_ERROR",
+    status: 500,
+   });
   });
 
   it("should throw error when CryptoUtility is not available", async () => {
@@ -308,7 +352,7 @@ describe("CrudConfigService", () => {
 
   it("should encrypt value when encryption is enabled", async () => {
    const encryptedValue = "encrypted-value";
-   vi.mocked(cryptoUtility.encrypt).mockReturnValue(encryptedValue);
+   vi.mocked(cryptoUtility.encrypt).mockResolvedValue(encryptedValue);
 
    configOptions.encryptionOptions!.isEnabled = true;
 
@@ -367,9 +411,8 @@ describe("CrudConfigService", () => {
 
   it("should handle encryption errors", async () => {
    configOptions.encryptionOptions!.isEnabled = true;
-   vi.mocked(cryptoUtility.encrypt).mockImplementation(() => {
-    throw new Error("Encryption failed");
-   });
+   const encryptionError = new Error("Encryption failed");
+   vi.mocked(cryptoUtility.encrypt).mockRejectedValue(encryptionError);
 
    await expect(
     service.set({
@@ -377,7 +420,13 @@ describe("CrudConfigService", () => {
      name: "test-config",
      value: "test-value",
     }),
-   ).rejects.toThrow(InternalServerErrorException);
+   ).rejects.toMatchObject({
+    cause: encryptionError,
+    message: "CONFIGDATA_ENCRYPTION_ERROR",
+    status: 500,
+   });
+   expect(dataService.update).not.toHaveBeenCalled();
+   expect(dataService.create).not.toHaveBeenCalled();
   });
 
   it("should create transaction when eventManager is not provided", async () => {
@@ -447,6 +496,35 @@ describe("CrudConfigService", () => {
    ).rejects.toThrow(NotFoundException);
 
    expect(sectionService.create).not.toHaveBeenCalled();
+  });
+
+  it("should drop the value and the v2 list cache entries", async () => {
+   await service.set({
+    section: "test-section",
+    name: "test-config",
+    value: "test-value",
+   });
+
+   expect(cacheManager.del).toHaveBeenCalledWith("config:test-section:test-config:test");
+   expect(cacheManager.del).toHaveBeenCalledWith("config:list:v2:test-section:test");
+   expect(cacheManager.del).not.toHaveBeenCalledWith("config:list:test-section:test");
+  });
+
+  it("should keep the original error as cause of the set fallback", async () => {
+   const databaseError = new Error("Database error");
+   vi.mocked(dataService.get).mockRejectedValueOnce(databaseError);
+
+   await expect(
+    service.set({
+     section: "test-section",
+     name: "test-config",
+     value: "test-value",
+    }),
+   ).rejects.toMatchObject({
+    cause: databaseError,
+    message: "CONFIGDATA_CREATING_ERROR",
+    status: 500,
+   });
   });
 
   it("should rollback transaction on error", async () => {
@@ -519,14 +597,33 @@ describe("CrudConfigService", () => {
   });
 
   it("should handle generic errors", async () => {
-   vi.mocked(dataService.delete).mockRejectedValueOnce(new Error("Database error"));
+   const databaseError = new Error("Database error");
+   vi.mocked(dataService.delete).mockRejectedValueOnce(databaseError);
 
-   await expect(
-    service.delete({
+   const error: unknown = await service
+    .delete({
      section: "test-section",
      name: "test-config",
-    }),
-   ).rejects.toThrow(InternalServerErrorException);
+    })
+    .catch((rejection: unknown) => rejection);
+
+   expect(error).toBeInstanceOf(InternalServerErrorException);
+   expect(error).toMatchObject({
+    cause: databaseError,
+    message: "CONFIGDATA_DELETING_ERROR",
+    status: 500,
+   });
+  });
+
+  it("should drop the value and the v2 list cache entries", async () => {
+   await service.delete({
+    section: "test-section",
+    name: "test-config",
+   });
+
+   expect(cacheManager.del).toHaveBeenCalledWith("config:test-section:test-config:test");
+   expect(cacheManager.del).toHaveBeenCalledWith("config:list:v2:test-section:test");
+   expect(cacheManager.del).not.toHaveBeenCalledWith("config:list:test-section:test");
   });
  });
 
@@ -550,7 +647,7 @@ describe("CrudConfigService", () => {
    });
 
    expect(result).toEqual([mockConfigData]);
-   expect(cacheManager.get).toHaveBeenCalledWith("config:list:test-section:test");
+   expect(cacheManager.get).toHaveBeenCalledWith("config:list:v2:test-section:test");
    expect(dataService.getList).not.toHaveBeenCalled();
   });
 
@@ -563,7 +660,7 @@ describe("CrudConfigService", () => {
    });
 
    expect(cacheManager.set).toHaveBeenCalledWith(
-    "config:list:test-section:test",
+    "config:list:v2:test-section:test",
     [mockConfigData],
     configOptions.cacheOptions!.maxCacheTTL,
    );
@@ -598,13 +695,152 @@ describe("CrudConfigService", () => {
   });
 
   it("should handle errors", async () => {
-   vi.mocked(sectionService.get).mockRejectedValueOnce(new Error("Database error"));
+   const databaseError = new Error("Database error");
+   vi.mocked(sectionService.get).mockRejectedValueOnce(databaseError);
 
    await expect(
     service.getList({
      section: "test-section",
     }),
-   ).rejects.toThrow(InternalServerErrorException);
+   ).rejects.toMatchObject({
+    cause: databaseError,
+    message: "CONFIGDATA_FETCHING_LIST_ERROR",
+    status: 500,
+   });
+  });
+
+  describe("encrypted rows", () => {
+   const plainRow: IConfigData = { ...mockConfigData, id: "data-plain", name: "PLAIN" };
+   const encryptedRows: Array<IConfigData> = [
+    { ...mockConfigData, id: "data-a", isEncrypted: true, name: "A", value: "cipher-a" },
+    { ...mockConfigData, id: "data-b", isEncrypted: true, name: "B", value: "cipher-b" },
+   ];
+
+   beforeEach(() => {
+    vi.mocked(dataService.getList).mockResolvedValue({
+     items: [structuredClone(plainRow), ...encryptedRows.map((row) => structuredClone(row))],
+     total: 3,
+    } as any);
+    vi
+     .mocked(cryptoUtility.decrypt)
+     .mockImplementation(async (value: string) => value.replace("cipher-", "plain-"));
+   });
+
+   it("should return every encrypted row decrypted, in two statements", async () => {
+    const result = await service.getList({ section: "test-section" });
+
+    expect(result.map((item) => [item.name, item.value, item.isEncrypted])).toEqual([
+     ["PLAIN", "test-value", false],
+     ["A", "plain-a", true],
+     ["B", "plain-b", true],
+    ]);
+    expect(cryptoUtility.decrypt).toHaveBeenCalledTimes(2);
+    expect(cryptoUtility.decrypt).toHaveBeenCalledWith(
+     "cipher-a",
+     configOptions.encryptionOptions!.encryptionKey,
+    );
+    expect(sectionService.get).toHaveBeenCalledTimes(1);
+    expect(dataService.getList).toHaveBeenCalledTimes(1);
+    expect(dataService.get).not.toHaveBeenCalled();
+   });
+
+   it("should decrypt the rows concurrently", async () => {
+    const pending: Array<() => void> = [];
+    vi
+     .mocked(cryptoUtility.decrypt)
+     .mockImplementation(
+      (value: string) =>
+       new Promise<string>((resolve) =>
+        pending.push(() => resolve(value.replace("cipher-", "plain-"))),
+       ),
+     );
+
+    const list = service.getList({ section: "test-section" });
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending.forEach((resolve) => resolve());
+
+    expect((await list).map((item) => item.value)).toEqual(["test-value", "plain-a", "plain-b"]);
+   });
+
+   it("should cache the decrypted items under the v2 list key", async () => {
+    vi.mocked(cacheManager.get).mockResolvedValueOnce(undefined);
+
+    await service.getList({ section: "test-section", useCache: true });
+
+    expect(cacheManager.get).toHaveBeenCalledWith("config:list:v2:test-section:test");
+    expect(cacheManager.set).toHaveBeenCalledWith(
+     "config:list:v2:test-section:test",
+     [
+      expect.objectContaining({ name: "PLAIN", value: "test-value" }),
+      expect.objectContaining({ name: "A", value: "plain-a" }),
+      expect.objectContaining({ name: "B", value: "plain-b" }),
+     ],
+     configOptions.cacheOptions!.maxCacheTTL,
+    );
+   });
+
+   it("should fail the whole call with DECRYPTION_ERROR and its cause if any row fails", async () => {
+    const decryptionError = new Error("Failed to decrypt value: bad tag");
+    vi.mocked(cryptoUtility.decrypt).mockImplementation(async (value: string) => {
+     if (value === "cipher-b") throw decryptionError;
+     return value.replace("cipher-", "plain-");
+    });
+
+    const error: unknown = await service
+     .getList({ section: "test-section", useCache: true })
+     .catch((rejection: unknown) => rejection);
+
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect(error).toMatchObject({
+     cause: decryptionError,
+     message: "CONFIGDATA_DECRYPTION_ERROR",
+     status: 500,
+    });
+    expect(cacheManager.set).not.toHaveBeenCalled();
+   });
+
+   it("should fail with KEY_NOT_FOUND and no cause when the encryption key is missing", async () => {
+    configOptions.encryptionOptions!.encryptionKey = undefined as any;
+
+    const error: unknown = await service
+     .getList({ section: "test-section" })
+     .catch((rejection: unknown) => rejection);
+
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as Error).message).toBe("CONFIGDATA_KEY_NOT_FOUND");
+    expect((error as Error).cause).toBeUndefined();
+    expect(cryptoUtility.decrypt).not.toHaveBeenCalled();
+   });
+
+   it("should fail without a cause when CryptoUtility is not available", async () => {
+    service = new CrudConfigService(
+     sectionService,
+     dataService,
+     cacheManager,
+     configOptions,
+     dataSource,
+     undefined,
+    );
+
+    const error: unknown = await service
+     .getList({ section: "test-section" })
+     .catch((rejection: unknown) => rejection);
+
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as Error).message).toBe("CryptoUtility not available");
+    expect((error as Error).cause).toBeUndefined();
+   });
+
+   it("should not decrypt rows that are not encrypted", async () => {
+    vi.mocked(dataService.getList).mockResolvedValueOnce({
+     items: [structuredClone(plainRow)],
+     total: 1,
+    } as any);
+    configOptions.encryptionOptions!.encryptionKey = undefined as any;
+
+    expect(await service.getList({ section: "test-section" })).toEqual([plainRow]);
+    expect(cryptoUtility.decrypt).not.toHaveBeenCalled();
+   });
   });
  });
 

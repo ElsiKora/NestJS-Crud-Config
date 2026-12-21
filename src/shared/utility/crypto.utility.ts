@@ -3,7 +3,7 @@ import type { CipherGCM, DecipherGCM } from "node:crypto";
 import type { OnModuleDestroy } from "@nestjs/common";
 import type { IConfigOptions } from "@shared/interface/config/options.interface";
 
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
 
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { CRYPTO_CONSTANT } from "@shared/constant/crypto.constant";
@@ -40,13 +40,15 @@ export class CryptoUtility implements OnModuleDestroy {
  }
 
  /**
-  * Decrypts a value encrypted with AES-256-GCM
+  * Decrypts a value encrypted with AES-256-GCM.
+  * The key is derived with asynchronous scrypt, so derivation runs on the libuv thread pool and
+  * does not block the event loop.
   * @param {string} encryptedValue - The encrypted value in format: salt:iv:authTag:encryptedData (base64 encoded)
   * @param {string} encryptionKey - The encryption key
-  * @returns {string} Decrypted value
-  * @throws {Error} If decryption fails or authentication fails
+  * @returns {Promise<string>} Decrypted value
+  * @throws {Error} If decryption fails or authentication fails; the original error is kept as `cause`
   */
- public decrypt(encryptedValue: string, encryptionKey: string): string {
+ public async decrypt(encryptedValue: string, encryptionKey: string): Promise<string> {
   let uncachedKey: Buffer | undefined;
 
   try {
@@ -68,13 +70,21 @@ export class CryptoUtility implements OnModuleDestroy {
    );
    const saltIdentity: string = salt.toString("base64");
 
+   // A cached key is used without any await until decryption ends: the cache zeroes the keys it
+   // evicts, and a concurrent decryption could otherwise evict this key while it is still in use.
    const cachedKey: Buffer | undefined =
     encryptionKey === this.currentEncryptionKey
      ? this.DERIVED_KEY_CACHE?.peek(saltIdentity)
      : undefined;
-   const key: Buffer = cachedKey ?? scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH);
 
-   if (!cachedKey) uncachedKey = key;
+   let key: Buffer;
+
+   if (cachedKey) {
+    key = cachedKey;
+   } else {
+    uncachedKey = await this.deriveKey(encryptionKey, salt);
+    key = uncachedKey;
+   }
 
    const decipher: DecipherGCM = createDecipheriv(
     CRYPTO_CONSTANT.ALGORITHM,
@@ -114,14 +124,15 @@ export class CryptoUtility implements OnModuleDestroy {
  }
 
  /**
-  * Encrypts a value using AES-256-GCM
+  * Encrypts a value using AES-256-GCM.
+  * The key is derived with asynchronous scrypt, so derivation does not block the event loop.
   * @param {string} value - The value to encrypt
   * @param {string} encryptionKey - The encryption key
-  * @returns {string} Encrypted value in format: salt:iv:authTag:encryptedData (base64 encoded)
+  * @returns {Promise<string>} Encrypted value in format: salt:iv:authTag:encryptedData (base64 encoded)
   */
- public encrypt(value: string, encryptionKey: string): string {
+ public async encrypt(value: string, encryptionKey: string): Promise<string> {
   const salt: Buffer = randomBytes(CRYPTO_CONSTANT.SALT_LENGTH);
-  const key: Buffer = scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH);
+  const key: Buffer = await this.deriveKey(encryptionKey, salt);
 
   try {
    const iv: Buffer = randomBytes(CRYPTO_CONSTANT.IV_LENGTH);
@@ -159,8 +170,28 @@ export class CryptoUtility implements OnModuleDestroy {
   this.clearKeys();
  }
 
+ /** Drops every retained derived key, which the cache zeroes on disposal. */
  private clearKeys(): void {
   this.DERIVED_KEY_CACHE?.clear();
   this.currentEncryptionKey = undefined;
+ }
+
+ /**
+  * Derives an AES key from the master key and a salt with promisified asynchronous scrypt.
+  * Uses the same parameters as the stored value format: Node's scrypt defaults and a 32-byte key.
+  * @param {string} encryptionKey - The master encryption key
+  * @param {Buffer} salt - The per-value salt
+  * @returns {Promise<Buffer>} The derived key, owned by the caller
+  */
+ private deriveKey(encryptionKey: string, salt: Buffer): Promise<Buffer> {
+  return new Promise<Buffer>((resolve: (key: Buffer) => void, reject: (error: Error) => void) => {
+   scrypt(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH, (error: Error | null, key: Buffer) => {
+    if (error) {
+     reject(error);
+    } else {
+     resolve(key);
+    }
+   });
+  });
  }
 }

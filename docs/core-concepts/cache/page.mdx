@@ -9,6 +9,9 @@ Configure via `cacheOptions`.
 - Enable caching globally via `cacheOptions.isEnabled`
 - Use caching per request via `useCache` on `get()` and `getList()`
 - Cache is invalidated automatically on `set()` and `delete()`
+- Cached entries hold plain values: `get()` caches under `config:<section>:<name>:<environment>`, `getList()` under `config:list:v2:<section>:<environment>`
+
+Encrypted values are decrypted before they are cached, so a shared store such as Redis holds them in plain text. 5.x cached `getList()` items as stored ciphertext under `config:list:<section>:<environment>`; 6.0 never reads those keys, and they expire with their TTL.
 
 ## Example
 

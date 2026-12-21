@@ -16,6 +16,7 @@
 - [Description](#-description)
 - [Features](#-features)
 - [Installation](#-installation)
+- [Migrating to 6.0](#migrating-to-60)
 - [Migrating to 5.0](#migrating-to-50)
 - [Usage](#-usage)
 - [Migration System](#-migration-system)
@@ -98,6 +99,17 @@ DELETE: {
 ConfigData `CREATE` and `UPDATE` use Automator nested request relation loading. The built-in section relation expects request bodies such as `{ "section": { "id": "section-uuid" } }`.
 
 CrudConfig creates each generated service through `createDynamicService()` and `@ApiService({ entity })`, so its inherited same-entity CRUD methods satisfy the Automator generated-route capability boundary. Applications do not need a wrapper or compatibility layer.
+
+### Migrating to 6.0
+
+CrudConfig 6 changes the read path. Peers, module options, generated routes, the database schema and the stored value format do not change:
+
+- `getList()` returns every encrypted row decrypted, like `get()`, in the same two statements; it fails with `CONFIGDATA_DECRYPTION_ERROR` (or `CONFIGDATA_KEY_NOT_FOUND`) if any row cannot be decrypted;
+- the `getList()` cache key is now `config:list:v2:<section>:<environment>` and the cached items hold plain values; entries left by 5.x under `config:list:<section>:<environment>` are never read;
+- `CryptoUtility.encrypt()` and `decrypt()` derive keys with asynchronous scrypt and return `Promise<string>`;
+- `InternalServerErrorException`s that `CrudConfigService` builds from a caught error keep it as `cause`; message and status are unchanged.
+
+See the complete [6.0 migration guide](docs/guides/migrating-to-6-0/page.mdx).
 
 ### Migrating to 5.0
 
@@ -255,7 +267,7 @@ export class MyConfigService {
  }
 
  async getConfigurationList() {
-  // Get all configurations in a section
+  // Get all configurations in a section; encrypted values are decrypted, like get()
   const configs = await this.configService.getList({
    section: "api-settings",
    environment: "production",
@@ -851,7 +863,7 @@ console.log(config.isEncrypted); // true
 
 `encryptionOptions.derivedKeyCacheMaxEntries` bounds the number of derived keys retained by each module instance using `lru-cache`. Omit it or set it to `0` to disable reuse; a positive safe integer enables it. The same option is available through `registerAsync()`.
 
-This cache retains derived encryption keys in process memory, not configuration values. With `useCache: false`, each read still fetches the current database value, and every decrypt call authenticates the supplied ciphertext with AES-GCM. Only successful decryption populates or promotes a cache entry. Eviction, module destruction, or successful decryption with a different encryption key clears the affected key buffers. Encrypted storage format and the synchronous encryption API are unchanged.
+This cache retains derived encryption keys in process memory, not configuration values. With `useCache: false`, each read still fetches the current database value, and every decrypt call authenticates the supplied ciphertext with AES-GCM. Only successful decryption populates or promotes a cache entry. Eviction, module destruction, or successful decryption with a different encryption key clears the affected key buffers. Keys are derived with asynchronous scrypt on the libuv thread pool, so derivation does not block the event loop; `CryptoUtility.encrypt()` and `decrypt()` return promises. The encrypted storage format is unchanged.
 
 ### Transaction and Duplicate Protection
 
@@ -988,7 +1000,7 @@ CrudConfigModule.register({
 });
 ```
 
-Sensitive values are automatically encrypted before storage and decrypted when retrieved.
+Sensitive values are automatically encrypted before storage and decrypted when retrieved through `get()` and `getList()`.
 
 ### Can I use this with microservices?
 

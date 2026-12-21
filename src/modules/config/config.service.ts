@@ -86,7 +86,7 @@ export class CrudConfigService {
 
    if (this.options?.cacheOptions?.isEnabled && this.cacheManager) {
     const cacheKey: string = `config:${sectionName}:${name}:${finalEnvironment}`;
-    const listCacheKey: string = `config:list:${sectionName}:${finalEnvironment}`;
+    const listCacheKey: string = this.getListCacheKey(sectionName, finalEnvironment);
 
     await Promise.all([this.cacheManager.del(cacheKey), this.cacheManager.del(listCacheKey)]);
    }
@@ -99,12 +99,13 @@ export class CrudConfigService {
 
    throw new InternalServerErrorException(
     ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.DELETING_ERROR }),
+    { cause: error },
    );
   }
  }
 
  /**
-  * Retrieves configuration data based on the provided options
+  * Retrieves configuration data based on the provided options, with an encrypted value decrypted
   * @param {IConfigGetOptions} options Configuration retrieval options
   * @returns {Promise<IConfigData>} Promise resolving to the configuration data
   */
@@ -155,32 +156,7 @@ export class CrudConfigService {
     }),
    );
 
-   if (data.isEncrypted) {
-    if (!this.options?.encryptionOptions?.encryptionKey) {
-     throw new InternalServerErrorException(
-      ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.KEY_NOT_FOUND }),
-     );
-    }
-
-    if (!this.cryptoUtility) {
-     throw new InternalServerErrorException("CryptoUtility not available");
-    }
-
-    try {
-     data.value = this.cryptoUtility.decrypt(
-      data.value,
-      this.options.encryptionOptions.encryptionKey,
-     );
-
-     this.LOGGER.verbose(`Decrypted value for ${name}`);
-    } catch (error: unknown) {
-     this.LOGGER.error(`Decryption error for ${name}: ${(error as Error).message}`);
-
-     throw new InternalServerErrorException(
-      ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.DECRYPTION_ERROR }),
-     );
-    }
-   }
+   await this.decryptValue(data);
 
    if (useCache && this.options?.cacheOptions?.isEnabled && this.cacheManager) {
     const ttl: number | undefined = this.options.cacheOptions.maxCacheTTL;
@@ -199,13 +175,16 @@ export class CrudConfigService {
 
    throw new InternalServerErrorException(
     ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.FETCHING_ERROR }),
+    { cause: error },
    );
   }
  }
 
  /**
-  * Lists all configuration values in a section.
-  * Supports caching and running within a TypeORM transaction.
+  * Lists all configuration values in a section, with encrypted values decrypted.
+  * Costs two statements (the section and its rows); the rows are decrypted concurrently, and the
+  * call fails with the same errors as get if any row cannot be decrypted.
+  * Supports caching (the cached items hold plain values, like get) and running within a TypeORM transaction.
   * @param {IConfigGetListOptions} options Options for listing configurations.
   * @returns {Promise<Array<IConfigData>>} Promise resolving to an array of configuration data.
   */
@@ -223,7 +202,7 @@ export class CrudConfigService {
    useCache,
   }: IConfigGetListOptions = options;
   const finalEnvironment: string = environment ?? this.options?.environment ?? "default";
-  const cacheKey: string = `config:list:${sectionName}:${finalEnvironment}`;
+  const cacheKey: string = this.getListCacheKey(sectionName, finalEnvironment);
 
   try {
    // Check cache first if enabled
@@ -256,6 +235,9 @@ export class CrudConfigService {
      }),
    );
 
+   // Every row of the section is decrypted concurrently; one failing row fails the whole call
+   await Promise.all(result.items.map((item: IConfigData) => this.decryptValue(item)));
+
    if (useCache && this.options?.cacheOptions?.isEnabled && this.cacheManager) {
     const ttl: number | undefined = this.options?.cacheOptions?.maxCacheTTL;
     await this.cacheManager.set(cacheKey, result.items, ttl);
@@ -273,6 +255,7 @@ export class CrudConfigService {
 
    throw new InternalServerErrorException(
     ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.FETCHING_LIST_ERROR }),
+    { cause: error },
    );
   }
  }
@@ -319,7 +302,10 @@ export class CrudConfigService {
    }
 
    try {
-    finalValue = this.cryptoUtility.encrypt(value, this.options.encryptionOptions.encryptionKey);
+    finalValue = await this.cryptoUtility.encrypt(
+     value,
+     this.options.encryptionOptions.encryptionKey,
+    );
     isEncrypted = true;
 
     this.LOGGER.verbose(`Encrypted value for ${name}`);
@@ -328,6 +314,7 @@ export class CrudConfigService {
 
     throw new InternalServerErrorException(
      ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.ENCRYPTION_ERROR }),
+     { cause: error },
     );
    }
   }
@@ -352,7 +339,7 @@ export class CrudConfigService {
 
    if (this.options?.cacheOptions?.isEnabled && this.cacheManager) {
     const cacheKey: string = `config:${sectionName}:${name}:${finalEnvironment}`;
-    const listCacheKey: string = `config:list:${sectionName}:${finalEnvironment}`;
+    const listCacheKey: string = this.getListCacheKey(sectionName, finalEnvironment);
 
     await Promise.all([this.cacheManager.del(cacheKey), this.cacheManager.del(listCacheKey)]);
    }
@@ -370,8 +357,58 @@ export class CrudConfigService {
 
    throw new InternalServerErrorException(
     ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.CREATING_ERROR }),
+    { cause: error },
    );
   }
+ }
+
+ /**
+  * Decrypts the value of an encrypted row in place; a plain row is left unchanged.
+  * @param {IConfigData} data The row read from storage
+  * @returns {Promise<void>} Promise resolving once the value is plain
+  * @throws {InternalServerErrorException} KEY_NOT_FOUND without an encryption key, or DECRYPTION_ERROR with the crypto error as cause
+  */
+ private async decryptValue(data: IConfigData): Promise<void> {
+  if (!data.isEncrypted) {
+   return;
+  }
+
+  if (!this.options?.encryptionOptions?.encryptionKey) {
+   throw new InternalServerErrorException(
+    ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.KEY_NOT_FOUND }),
+   );
+  }
+
+  if (!this.cryptoUtility) {
+   throw new InternalServerErrorException("CryptoUtility not available");
+  }
+
+  try {
+   data.value = await this.cryptoUtility.decrypt(
+    data.value,
+    this.options.encryptionOptions.encryptionKey,
+   );
+
+   this.LOGGER.verbose(`Decrypted value for ${data.name}`);
+  } catch (error: unknown) {
+   this.LOGGER.error(`Decryption error for ${data.name}: ${(error as Error).message}`);
+
+   throw new InternalServerErrorException(
+    ErrorString({ entity: { name: "ConfigData" }, type: EErrorStringAction.DECRYPTION_ERROR }),
+    { cause: error },
+   );
+  }
+ }
+
+ /**
+  * Builds the cache key of a section's list. The v2 segment separates lists of plain values from
+  * lists of stored ciphertext that older versions may have left in a shared cache store.
+  * @param {string} sectionName The section name
+  * @param {string} environment The resolved environment
+  * @returns {string} The list cache key
+  */
+ private getListCacheKey(sectionName: string, environment: string): string {
+  return `config:list:v2:${sectionName}:${environment}`;
  }
 
  private async getOrCreateSection(
