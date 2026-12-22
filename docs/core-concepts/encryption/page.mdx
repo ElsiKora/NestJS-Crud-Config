@@ -7,7 +7,7 @@ Encryption can be enabled via `encryptionOptions`. When enabled, values can be s
 - Encryption uses **AES-256-GCM**
 - On `set()`, the value is encrypted and stored with `isEncrypted = true`
 - On `get()` / `getList()`, encrypted values are decrypted automatically (requires `encryptionKey`); `getList()` decrypts a section's rows concurrently
-- Keys are derived with asynchronous scrypt on the libuv thread pool, so reads and writes do not block the event loop
+- Keys are derived with asynchronous scrypt on the libuv thread pool, so reads and writes do not block the event loop; at most two derivations run at a time (per worker thread, if the application uses them)
 
 Repeated decryption can avoid repeating scrypt for the same encryption key and salt when `encryptionOptions.derivedKeyCacheMaxEntries` is configured as a positive integer. The optimization is disabled by default. `CryptoUtility` retains up to that many derived keys for one current encryption key and authenticates every supplied ciphertext with AES-GCM. It retains no plaintext or configuration values, so this optimization also applies when configuration caching is disabled or `useCache` is false: each read still retrieves the current database value.
 

@@ -10,6 +10,9 @@ import { CRYPTO_CONSTANT } from "@shared/constant/crypto.constant";
 import { TOKEN_CONSTANT } from "@shared/constant/token.constant";
 import { LRUCache } from "lru-cache";
 
+// Half of the four threads libuv starts by default
+const MAXIMUM_CONCURRENT_DERIVATIONS: number = 2;
+
 /**
  * Utility class for encrypting and decrypting configuration values
  * Uses AES-256-GCM for encryption with authentication
@@ -18,9 +21,15 @@ import { LRUCache } from "lru-cache";
  */
 @Injectable()
 export class CryptoUtility implements OnModuleDestroy {
+ private static activeDerivations: number = 0;
+
+ private static readonly DERIVATION_QUEUE: Array<() => void> = [];
+
  private currentEncryptionKey: string | undefined;
 
  private readonly DERIVED_KEY_CACHE: LRUCache<string, Buffer> | undefined;
+
+ private isDestroyed: boolean = false;
 
  public constructor(@Inject(TOKEN_CONSTANT.CONFIG_OPTIONS) @Optional() options?: IConfigOptions) {
   const maximumEntries: number = options?.encryptionOptions?.derivedKeyCacheMaxEntries ?? 0;
@@ -36,6 +45,36 @@ export class CryptoUtility implements OnModuleDestroy {
     },
     max: maximumEntries,
    });
+  }
+ }
+
+ /**
+  * Waits for one of the derivation slots, in call order.
+  * The slots are shared by every instance, because all of them use the one libuv thread pool of the process.
+  * Each loaded copy of this module counts for itself, so every worker thread has its own slots.
+  * @returns {Promise<void>} Resolves when the caller holds a slot, which it must release
+  */
+ private static async acquireDerivationSlot(): Promise<void> {
+  if (this.activeDerivations < MAXIMUM_CONCURRENT_DERIVATIONS) {
+   this.activeDerivations += 1;
+
+   return;
+  }
+
+  // The releasing derivation hands its slot over, so the count does not change here
+  await new Promise<void>((resolve: () => void) => {
+   this.DERIVATION_QUEUE.push(resolve);
+  });
+ }
+
+ /** Hands the slot of a finished derivation to the longest waiting one, or frees it. */
+ private static releaseDerivationSlot(): void {
+  const next: (() => void) | undefined = this.DERIVATION_QUEUE.shift();
+
+  if (next) {
+   next();
+  } else {
+   this.activeDerivations -= 1;
   }
  }
 
@@ -96,7 +135,8 @@ export class CryptoUtility implements OnModuleDestroy {
 
    const decrypted: Buffer = Buffer.concat([decipher.update(encrypted), decipher.final()]);
 
-   if (this.DERIVED_KEY_CACHE) {
+   // A decryption that was still pending when the module closed must not refill the cleared cache
+   if (this.DERIVED_KEY_CACHE && !this.isDestroyed) {
     if (encryptionKey !== this.currentEncryptionKey) {
      this.clearKeys();
      this.currentEncryptionKey = encryptionKey;
@@ -167,6 +207,7 @@ export class CryptoUtility implements OnModuleDestroy {
 
  /** Releases retained derived keys when the owning Nest module closes. */
  public onModuleDestroy(): void {
+  this.isDestroyed = true;
   this.clearKeys();
  }
 
@@ -179,19 +220,29 @@ export class CryptoUtility implements OnModuleDestroy {
  /**
   * Derives an AES key from the master key and a salt with promisified asynchronous scrypt.
   * Uses the same parameters as the stored value format: Node's scrypt defaults and a 32-byte key.
+  * At most two derivations run at once; the rest wait. Database logins and name lookups
+  * need the same thread pool, and a section with many encrypted values would otherwise occupy all of it.
   * @param {string} encryptionKey - The master encryption key
   * @param {Buffer} salt - The per-value salt
   * @returns {Promise<Buffer>} The derived key, owned by the caller
   */
- private deriveKey(encryptionKey: string, salt: Buffer): Promise<Buffer> {
-  return new Promise<Buffer>((resolve: (key: Buffer) => void, reject: (error: Error) => void) => {
-   scrypt(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH, (error: Error | null, key: Buffer) => {
-    if (error) {
-     reject(error);
-    } else {
-     resolve(key);
-    }
-   });
-  });
+ private async deriveKey(encryptionKey: string, salt: Buffer): Promise<Buffer> {
+  await CryptoUtility.acquireDerivationSlot();
+
+  try {
+   return await new Promise<Buffer>(
+    (resolve: (key: Buffer) => void, reject: (error: Error) => void) => {
+     scrypt(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH, (error: Error | null, key: Buffer) => {
+      if (error) {
+       reject(error);
+      } else {
+       resolve(key);
+      }
+     });
+    },
+   );
+  } finally {
+   CryptoUtility.releaseDerivationSlot();
+  }
  }
 }

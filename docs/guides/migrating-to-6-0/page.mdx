@@ -50,7 +50,9 @@ async function roundTrip(cryptoUtility: CryptoUtility, key: string): Promise<str
 
 The scrypt parameters, the derived-key cache (`encryptionOptions.derivedKeyCacheMaxEntries`) and the stored `salt:iv:authTag:encryptedData` format are unchanged, so existing values need no migration. Applications that only use `CrudConfigService` need no change for this.
 
-Asynchronous derivation keeps the event loop free, but it does not make a derivation cheaper: every stored value has its own salt, so a first read still derives one key per encrypted value. Under a CPU limit below one core, reading a section takes about as long as in 5.x. Keep the default `UV_THREADPOOL_SIZE` there; a larger pool makes the derivations compete harder for the CPU limit and delays the event loop more.
+Asynchronous derivation keeps the event loop free, but it does not make a derivation cheaper: every stored value has its own salt, so a first read still derives one key per encrypted value. Under a CPU limit below one core, reading a section takes about as long as in 5.x. With 6.0.0, keep the default `UV_THREADPOOL_SIZE` there; a larger pool makes the derivations compete harder for the CPU limit and delays the event loop more.
+
+6.0.0 derives the keys of a section all at once, so a large section can occupy every thread of the pool while other work, such as opening a database connection, waits. From 6.0.1 at most two derivations run at a time. In a measurement with half a CPU core and 18 encrypted values, a PostgreSQL login started during the read took about 1.3 s with 6.0.0 and at most 80 ms with the limit; the read itself took about 1.5 s in both. With several free cores, the first read of a large section can take up to about twice as long as in 6.0.0. See [CryptoUtility](/docs/nestjs-crud-config/api-reference/utilities/crypto-utility).
 
 ## Errors keep their cause
 

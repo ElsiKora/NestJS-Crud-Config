@@ -217,6 +217,106 @@ describe("CryptoUtility", () => {
    expect(isTimerRun).toBe(true);
    expect(await decryption).toBe("legacy config value");
   });
+
+  describe("concurrent derivations", () => {
+   type Derivation = { finish: (error?: Error) => void; salt: number };
+
+   /** Holds every derivation until the test finishes it; the derived key is the salt itself. */
+   function holdDerivations(): Array<Derivation> {
+    const started: Array<Derivation> = [];
+    vi.mocked(scrypt).mockImplementation(((
+     _password: string,
+     salt: Buffer,
+     _keyLength: number,
+     callback: (error: Error | null, key?: Buffer) => void,
+    ) => {
+     const key = Buffer.from(salt);
+     started.push({
+      finish: (error) => (error ? callback(error) : callback(null, key)),
+      salt: salt[0]!,
+     });
+    }) as never);
+    return started;
+   }
+
+   const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+   const ciphertextOf = (index: number): string => {
+    const salt = Buffer.alloc(32, index);
+    return seal(`value ${index}`, salt, salt);
+   };
+
+   it("runs two derivations at a time, in call order, across instances and both directions", async () => {
+    const started = holdDerivations();
+    const other = new CryptoUtility();
+    const results = [
+     cryptoUtility.decrypt(ciphertextOf(1), testKey),
+     other.decrypt(ciphertextOf(2), testKey),
+     cryptoUtility.decrypt(ciphertextOf(3), testKey),
+     other.decrypt(ciphertextOf(4), testKey),
+     other.encrypt(testValue, testKey),
+    ];
+
+    await settle();
+    expect(started.map(({ salt }) => salt)).toEqual([1, 2]);
+
+    started[1]!.finish();
+    await settle();
+    expect(started.map(({ salt }) => salt)).toEqual([1, 2, 3]);
+
+    started[0]!.finish();
+    started[2]!.finish();
+    await settle();
+    expect(started).toHaveLength(5);
+    expect(started[3]!.salt).toBe(4);
+
+    started[3]!.finish();
+    started[4]!.finish();
+    expect((await Promise.all(results)).slice(0, 4)).toEqual([
+     "value 1",
+     "value 2",
+     "value 3",
+     "value 4",
+    ]);
+   });
+
+   it("frees the slot of a derivation that fails or cannot start", async () => {
+    const started = holdDerivations();
+    const failing = [1, 2].map((index) => cryptoUtility.decrypt(ciphertextOf(index), testKey));
+    const waiting = cryptoUtility.decrypt(ciphertextOf(3), testKey);
+    const outcomes = Promise.allSettled([...failing, waiting]);
+
+    await settle();
+    started[0]!.finish(new Error("scrypt failed"));
+    started[1]!.finish(new Error("scrypt failed"));
+    await settle();
+    started[2]!.finish();
+    expect((await outcomes).map(({ status }) => status)).toEqual([
+     "rejected",
+     "rejected",
+     "fulfilled",
+    ]);
+
+    // scrypt throws at the call itself for a key that is not a string
+    vi.mocked(scrypt).mockReset();
+    const unusable = await Promise.allSettled(
+     Array.from({ length: 5 }, () => cryptoUtility.encrypt(testValue, undefined as never)),
+    );
+    expect(unusable.every(({ status }) => status === "rejected")).toBe(true);
+    expect(await cryptoUtility.decrypt(legacyCiphertext, testKey)).toBe("legacy config value");
+
+    // A failure that freed its slot twice would let more than two run now
+    const startedLater = holdDerivations();
+    const later = Array.from({ length: 6 }, (_, index) =>
+     cryptoUtility.decrypt(ciphertextOf(index + 10), testKey),
+    );
+    for (let finished = 0; finished < later.length; finished++) {
+     await settle();
+     expect(startedLater).toHaveLength(Math.min(finished + 2, later.length));
+     startedLater[finished]!.finish();
+    }
+    expect(await Promise.all(later)).toHaveLength(6);
+   });
+  });
  });
 
  describe("isEncryptedValue", () => {
@@ -453,6 +553,17 @@ describe("CryptoUtility", () => {
    } finally {
     await module.close();
    }
+  });
+
+  it("retains no key of a decryption that finishes after the module closed", async () => {
+   const pending = Promise.all(
+    Array.from({ length: 3 }, () => cryptoUtility.decrypt(legacyCiphertext, testKey)),
+   );
+   cryptoUtility.onModuleDestroy();
+
+   expect(await pending).toEqual(Array(3).fill("legacy config value"));
+   expect(derivedKeys).toHaveLength(3);
+   expect(derivedKeys.every((key) => key.every((byte) => byte === 0))).toBe(true);
   });
 
   it("preserves the legacy encrypted-value layout and scrypt parameters in both directions", async () => {

@@ -863,7 +863,7 @@ console.log(config.isEncrypted); // true
 
 `encryptionOptions.derivedKeyCacheMaxEntries` bounds the number of derived keys retained by each module instance using `lru-cache`. Omit it or set it to `0` to disable reuse; a positive safe integer enables it. The same option is available through `registerAsync()`.
 
-This cache retains derived encryption keys in process memory, not configuration values. With `useCache: false`, each read still fetches the current database value, and every decrypt call authenticates the supplied ciphertext with AES-GCM. Only successful decryption populates or promotes a cache entry. Eviction, module destruction, or successful decryption with a different encryption key clears the affected key buffers. Keys are derived with asynchronous scrypt on the libuv thread pool, so derivation does not block the event loop; `CryptoUtility.encrypt()` and `decrypt()` return promises. The encrypted storage format is unchanged.
+This cache retains derived encryption keys in process memory, not configuration values. With `useCache: false`, each read still fetches the current database value, and every decrypt call authenticates the supplied ciphertext with AES-GCM. Only successful decryption populates or promotes a cache entry. Eviction, module destruction, or successful decryption with a different encryption key clears the affected key buffers. Keys are derived with asynchronous scrypt on the libuv thread pool, at most two at a time, so derivation does not block the event loop and, with the default thread pool size, leaves threads for database connections; `CryptoUtility.encrypt()` and `decrypt()` return promises. The encrypted storage format is unchanged.
 
 ### Transaction and Duplicate Protection
 
