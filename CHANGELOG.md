@@ -1,3 +1,10 @@
+## [6.0.1](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.0...v6.0.1) (2026-12-27)
+
+### Bug Fixes
+
+- **config:** keep cache entries of names with a colon apart ([88c9dd6](https://github.com/ElsiKora/NestJS-Crud-Config/commit/88c9dd6e96b4936588239ca19faedb5fb8bb7ca0))
+- **crypto:** run at most two key derivations at a time ([22c3e81](https://github.com/ElsiKora/NestJS-Crud-Config/commit/22c3e8115c9a41edafbf6b3039741920e2ad5d7b))
+
 # [6.0.0](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.1.0...v6.0.0) (2026-12-21)
 
 ### Features
