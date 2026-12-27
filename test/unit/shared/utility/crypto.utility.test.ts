@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, scryptSync } from "node:crypto";
 import { inspect } from "node:util";
 import { Test } from "@nestjs/testing";
@@ -277,6 +278,38 @@ describe("CryptoUtility", () => {
      "value 3",
      "value 4",
     ]);
+   });
+
+   it("starts a waiting derivation in the asynchronous context of its own caller", async () => {
+    const context = new AsyncLocalStorage<string>();
+    const startedIn: Array<string | undefined> = [];
+    const started = holdDerivations();
+    const hold = vi.mocked(scrypt).getMockImplementation()!;
+    vi.mocked(scrypt).mockImplementation(((...parameters: Parameters<typeof hold>) => {
+     startedIn.push(context.getStore());
+     hold(...parameters);
+    }) as never);
+    const act = (name: string, run: () => Promise<unknown>): Promise<string | undefined> =>
+     context.run(name, async () => {
+      await run();
+      return context.getStore();
+     });
+    const names = ["read 1", "read 2", "read 3", "write"];
+    const results = names.map((name, index) =>
+     act(name, () =>
+      name === "write"
+       ? cryptoUtility.encrypt(testValue, testKey)
+       : cryptoUtility.decrypt(ciphertextOf(index + 1), testKey),
+     ),
+    );
+
+    for (let finished = 0; finished < names.length; finished++) {
+     await settle();
+     started[finished]!.finish();
+    }
+
+    expect(await Promise.all(results)).toEqual(names);
+    expect(startedIn).toEqual(names);
    });
 
    it("frees the slot of a derivation that fails or cannot start", async () => {
