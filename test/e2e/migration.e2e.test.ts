@@ -65,6 +65,7 @@ describe("Migration E2E Tests", () => {
      count: 0,
      totalCount: 0,
      currentPage: 1,
+     isTotalCountExact: true,
      totalPages: 0,
     }),
     create: vi.fn().mockResolvedValue({

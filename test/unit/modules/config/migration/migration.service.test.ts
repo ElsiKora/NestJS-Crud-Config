@@ -38,6 +38,7 @@ describe("ConfigMigrationService", () => {
   count: totalCount || items.length,
   items,
   currentPage: 1,
+  isTotalCountExact: true,
   totalCount: totalCount || items.length,
   totalPages: Math.ceil((totalCount || items.length) / 10),
  });

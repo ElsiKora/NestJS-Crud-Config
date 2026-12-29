@@ -5,6 +5,8 @@ const branch = reference ? reference.split("/").pop() : process.env.BRANCH || "u
 
 const config = {
  branches: [
+  // Patches of the 5.1 line, published under their own dist-tag and never merged into dev
+  "5.1.x",
   "main",
   {
    channel: "beta",
@@ -74,14 +76,6 @@ if (isPrereleaseBranch) {
    {
     assets: ["package.json", "CHANGELOG.md"],
     message: "chore(release): ${nextRelease.version} [skip ci]",
-   },
-  ],
-  [
-   "@saithodev/semantic-release-backmerge",
-   {
-    backmergeBranches: ["dev"],
-    backmergeStrategy: "rebase",
-    message: "chore(release): synchronization [skip ci]",
    },
   ],
  );

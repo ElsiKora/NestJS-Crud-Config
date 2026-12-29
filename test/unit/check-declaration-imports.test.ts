@@ -1,7 +1,7 @@
 import type { SpawnSyncReturns } from "node:child_process";
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -13,8 +13,16 @@ const SIDE_EFFECT_MESSAGE: string =
 const SOURCE_MAP_MESSAGE: string = "has source maps";
 const PACKAGE_IMPORT_MESSAGE: string =
  "imports packages outside dependencies and peerDependencies, or paths inside them";
-// The fixture declares these as peers and copies their real NestJS 12 exports maps
+// The fixture declares these as peers, both with the exports map of NestJS 12.3.2, the lowest version the peer range takes.
+// A later version may open more paths, as 12.8.0 did with ./interfaces, which a consumer on the lowest one cannot load.
 const NEST_PACKAGES: Array<string> = ["@nestjs/common", "@nestjs/core"];
+const NEST_FLOOR_EXPORTS: Record<string, string> = {
+ ".": "./index.js",
+ "./*": "./*.js",
+ "./*.js": "./*.js",
+ "./internal": "./internal.js",
+ "./package.json": "./package.json",
+};
 
 const temporaryDirectories: Array<string> = [];
 
@@ -36,15 +44,12 @@ function runCheck(distributionFiles: Record<string, string>): SpawnSyncReturns<s
  );
 
  for (const name of NEST_PACKAGES) {
-  const manifest: { exports: unknown; name: string; version: string } = JSON.parse(
-   readFileSync(path.resolve("node_modules", name, "package.json"), "utf8"),
-  ) as { exports: unknown; name: string; version: string };
   const manifestPath: string = path.join(projectDirectory, "node_modules", name, "package.json");
 
   mkdirSync(path.dirname(manifestPath), { recursive: true });
   writeFileSync(
    manifestPath,
-   JSON.stringify({ exports: manifest.exports, name: manifest.name, version: manifest.version }),
+   JSON.stringify({ exports: NEST_FLOOR_EXPORTS, name, version: "12.3.2" }),
   );
  }
 
