@@ -1,3 +1,9 @@
+## [5.1.1](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.1.0...v5.1.1) (2026-12-29)
+
+### Bug Fixes
+
+- **package:** install beside automator 6 ([e6d170f](https://github.com/ElsiKora/NestJS-Crud-Config/commit/e6d170f5a1c681bd17d730f460ee408b0a6fec3b))
+
 # [5.1.0](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.0.0...v5.1.0) (2026-11-04)
 
 ### Features
