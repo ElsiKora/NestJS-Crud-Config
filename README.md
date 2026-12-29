@@ -80,9 +80,9 @@ npm install @nestjs/passport@^12 @nestjs/platform-fastify@^12 @nestjs/swagger@^1
 
 The package ships as ES modules only. CommonJS applications keep `require("@elsikora/nestjs-crud-config")`, which Node.js loads through `require(esm)`. Importing the package loads no `.env` file: set `NCC_LOG_LEVEL` in the environment, or load `.env` in the application, for example with `ConfigModule.forRoot()`.
 
-### Automator 5 compatibility
+### Automator 5 and 6 compatibility
 
-CrudConfig 5 requires `@elsikora/nestjs-crud-automator ^5.0.0`. Automator 4 and older are not supported.
+CrudConfig takes `@elsikora/nestjs-crud-automator ^5.0.0 || ^6.0.0`; Automator 6 is accepted from CrudConfig 6.0.2. Automator 4 and older are not supported. With Automator 6 the generated list routes of the sections and the config data answer with `isTotalCountExact` too, and count at most 10,000 rows.
 
 Generated routes run Automator's `ApiAuthorizationGuard`. When the section or data controllers are enabled, import Automator's global `ApiAuthorizationModule` once in the root module, as the examples below do; without it the application fails at startup with `Nest can't resolve dependencies of the ApiAuthorizationGuard`. Headless mode does not need it.
 

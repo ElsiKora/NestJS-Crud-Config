@@ -2,7 +2,7 @@
 /**
  * Consumer smoke test for the packed package.
  *
- * Packs the built package and installs the tarball with the peer stack (Automator 5, Nest 12, TypeORM 1) into a
+ * Packs the built package and installs the tarball with the peer stack (Automator 6, or 5 with --peer-floors, Nest 12, TypeORM 1) into a
  * temporary project, and fails if npm nests a second copy of a peer. It checks that importing the package (ESM import
  * and CommonJS require) prints nothing and leaves process.env alone even with a .env file in the working directory,
  * and runs tsc --noEmit with skipLibCheck off over every declaration file of the installed package with nodenext,
