@@ -81,7 +81,7 @@ The package ships as ES modules only. CommonJS applications keep `require("@elsi
 
 ### Automator 5 and 6 compatibility
 
-CrudConfig takes `@elsikora/nestjs-crud-automator ^5.0.0 || ^6.0.0`; Automator 6 is accepted from CrudConfig 5.1.1. Automator 4 and older are not supported. With Automator 6 the generated list routes of the sections and the config data answer with `isTotalCountExact` too, and count at most 10,000 rows.
+CrudConfig takes `@elsikora/nestjs-crud-automator ^5.0.0 || ^6.0.0 || ^7.0.0`; Automator 6 is accepted from CrudConfig 5.1.1 and Automator 7 from 5.1.3. Automator 4 and older are not supported. From Automator 6 the generated list routes of the sections and the config data answer with `isTotalCountExact` too, and count at most 10,000 rows.
 
 Generated routes run Automator's `ApiAuthorizationGuard`. When the section or data controllers are enabled, import Automator's global `ApiAuthorizationModule` once in the root module, as the examples below do; without it the application fails at startup with `Nest can't resolve dependencies of the ApiAuthorizationGuard`. Headless mode does not need it.
 
