@@ -57,6 +57,10 @@ export class MyConfigService {
 }
 ```
 
+## Statements
+
+From 5.1.2 `get()` reads an existing value with its section in one statement. When it finds no such value it reads the section and the value one after the other, to tell a missing section (`CONFIGSECTION_NOT_FOUND`) from a missing value (`CONFIGDATA_NOT_FOUND`), so a miss costs three statements, or two when the section is missing. Section names are not unique in the database: if two sections of one name both hold the value, `get()` reads one of the sections first, as `set()` does.
+
 ## Caching
 
 Caching is controlled by:

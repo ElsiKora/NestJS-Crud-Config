@@ -138,21 +138,14 @@ export class CrudConfigService {
     }
    }
 
-   // Fetch section
-   this.LOGGER.verbose(`Fetching section: ${section}`);
-
-   const sectionData: IConfigSection = await this.runWithEventManager(eventManager, () =>
-    this.sectionService.get({ where: { name: section } }),
+   this.LOGGER.verbose(
+    `Fetching config data for section: ${section}, name: ${name}, environment: ${finalEnvironment}`,
    );
 
-   this.LOGGER.verbose(`Fetching config data for name: ${name}, environment: ${finalEnvironment}`);
-
-   const data: IConfigData = await this.runWithEventManager(eventManager, () =>
-    this.dataService.get({
-     // eslint-disable-next-line @elsikora/typescript/naming-convention
-     relations: { section: shouldLoadSectionInfo },
-     where: { environment: finalEnvironment, name, section: Equal(sectionData.id) },
-    }),
+   const data: IConfigData = await this.readValue(
+    { name, section, shouldLoadSectionInfo },
+    finalEnvironment,
+    eventManager,
    );
 
    if (data.isEncrypted) {
@@ -396,6 +389,49 @@ export class CrudConfigService {
     throw error;
    }
   }
+ }
+
+ /**
+  * Reads one value and its section in one statement.
+  * getMany joins without a row limit; beside a join TypeORM answers a limit with a second statement.
+  * Section names are not unique, so unless exactly one row matches, the section is read first, as
+  * set and delete do: that names which of the two is missing, and picks one of equal sections.
+  * @param {Pick<IConfigGetOptions, "name" | "section" | "shouldLoadSectionInfo">} options Names of the value and its section
+  * @param {string} environment The resolved environment
+  * @param {EntityManager} [eventManager] The entity manager of the caller's transaction
+  * @returns {Promise<IConfigData>} Promise resolving to the stored row
+  * @throws {NotFoundException} When the section or the value does not exist
+  */
+ private async readValue(
+  options: Pick<IConfigGetOptions, "name" | "section" | "shouldLoadSectionInfo">,
+  environment: string,
+  eventManager?: EntityManager,
+ ): Promise<IConfigData> {
+  const { name, section, shouldLoadSectionInfo }: typeof options = options;
+
+  const [data, another]: Array<IConfigData> = await this.runWithEventManager(eventManager, () =>
+   this.dataService.getMany({
+    // eslint-disable-next-line @elsikora/typescript/naming-convention
+    relations: { section: shouldLoadSectionInfo },
+    where: { environment, name, section: { name: Equal(section) } },
+   }),
+  );
+
+  if (data && !another) {
+   return data;
+  }
+
+  const sectionData: IConfigSection = await this.runWithEventManager(eventManager, () =>
+   this.sectionService.get({ where: { name: section } }),
+  );
+
+  return await this.runWithEventManager(eventManager, () =>
+   this.dataService.get({
+    // eslint-disable-next-line @elsikora/typescript/naming-convention
+    relations: { section: shouldLoadSectionInfo },
+    where: { environment, name, section: Equal(sectionData.id) },
+   }),
+  );
  }
 
  private async runWithEventManager<R>(
