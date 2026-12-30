@@ -1,3 +1,9 @@
+## [5.1.2](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.1.1...v5.1.2) (2026-12-30)
+
+### Performance Improvements
+
+- **config:** read a value and its section in one statement ([ab70803](https://github.com/ElsiKora/NestJS-Crud-Config/commit/ab708039b013ec8b219f20f176a78d5636d0edc0))
+
 ## [5.1.1](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v5.1.0...v5.1.1) (2026-12-29)
 
 ### Bug Fixes
