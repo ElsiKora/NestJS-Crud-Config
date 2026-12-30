@@ -2,12 +2,13 @@ import {
  ApiAuthorizationModule,
  ApiFunctionTransactionScope,
 } from "@elsikora/nestjs-crud-automator";
+import { InternalServerErrorException } from "@nestjs/common";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { TypeOrmModule, type TypeOrmModuleOptions } from "@nestjs/typeorm";
 import { randomBytes } from "node:crypto";
-import { DataSource, type EntityManager, type Logger } from "typeorm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { DataSource, type EntityManager, type Logger, QueryFailedError } from "typeorm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { IConfigData, TDynamicEntity } from "../../src/index";
 import { BUILT_PACKAGE } from "./built-package";
@@ -53,16 +54,18 @@ async function createPostgresDatabase(): Promise<IDatabase> {
  };
 }
 
-const DRIVERS: Array<{ create: () => Promise<IDatabase>; type: string }> = [
- {
-  create: async () => ({
-   options: { database: ":memory:", type: "better-sqlite3" },
-   stop: async () => {},
-  }),
-  type: "better-sqlite3",
- },
- { create: createPostgresDatabase, type: "postgres" },
-];
+const DRIVERS: Array<{ create: () => Promise<IDatabase>; missingTableCode: string; type: string }> =
+ [
+  {
+   create: async () => ({
+    options: { database: ":memory:", type: "better-sqlite3" },
+    stop: async () => {},
+   }),
+   missingTableCode: "SQLITE_ERROR",
+   type: "better-sqlite3",
+  },
+  { create: createPostgresDatabase, missingTableCode: "42P01", type: "postgres" },
+ ];
 
 const queries: Array<string> = [];
 const ignore = (): void => {};
@@ -77,11 +80,12 @@ const QUERY_LOGGER: Logger = {
 const selects = (): Array<string> =>
  queries.filter((query: string): boolean => query.startsWith("SELECT"));
 
-describe.each(DRIVERS)("CrudConfigService.get on $type", ({ create }) => {
+describe.each(DRIVERS)("CrudConfigService.get on $type", ({ create, missingTableCode }) => {
  let app: NestFastifyApplication;
  let configService: InstanceType<typeof CrudConfigService>;
  let database: IDatabase;
  let dataSource: DataSource;
+ let dataEntity: TDynamicEntity;
  let sectionEntity: TDynamicEntity;
 
  const failure = async (options: { name: string; section: string }): Promise<unknown> =>
@@ -110,6 +114,7 @@ describe.each(DRIVERS)("CrudConfigService.get on $type", ({ create }) => {
       data: TDynamicEntity,
       migration: TDynamicEntity,
      ): TypeOrmModuleOptions => {
+      dataEntity = data;
       sectionEntity = section;
 
       return {
@@ -185,6 +190,46 @@ describe.each(DRIVERS)("CrudConfigService.get on $type", ({ create }) => {
    message: "CONFIGDATA_NOT_FOUND",
    status: 404,
   });
+ });
+
+ it("keeps the database's own error as the cause of a failed read", async () => {
+  const table: string = dataSource.getMetadata(dataEntity).tableName;
+
+  await dataSource.query(`ALTER TABLE "${table}" RENAME TO "${table}_away"`);
+
+  try {
+   const error: unknown = await failure({ name: "KEY", section: "read" });
+
+   expect(error).toBeInstanceOf(InternalServerErrorException);
+   expect(error).toMatchObject({ message: "CONFIGDATA_FETCHING_ERROR", status: 500 });
+
+   const cause: unknown = (error as Error).cause;
+
+   // TypeORM wraps the error of the driver, whose code tells an outage from a bad key
+   expect(cause).toBeInstanceOf(QueryFailedError);
+   expect((cause as QueryFailedError<Error & { code: string }>).driverError.code).toBe(
+    missingTableCode,
+   );
+  } finally {
+   await dataSource.query(`ALTER TABLE "${table}_away" RENAME TO "${table}"`);
+  }
+ });
+
+ it("keeps the cause when no connection can be had at all", async () => {
+  const outage: Error = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+  const createQueryRunner = vi.spyOn(dataSource, "createQueryRunner").mockImplementation(() => {
+   throw outage;
+  });
+
+  try {
+   expect(await failure({ name: "KEY", section: "read" })).toMatchObject({
+    cause: outage,
+    message: "CONFIGDATA_FETCHING_ERROR",
+    status: 500,
+   });
+  } finally {
+   createQueryRunner.mockRestore();
+  }
  });
 
  it("reads the uncommitted row of the caller's transaction in one statement", async () => {
