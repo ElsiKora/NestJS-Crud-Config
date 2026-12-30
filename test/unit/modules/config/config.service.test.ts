@@ -50,6 +50,7 @@ describe("CrudConfigService", () => {
 
   dataService = {
    get: vi.fn().mockResolvedValue(mockConfigData),
+   getMany: vi.fn().mockResolvedValue([mockConfigData]),
    getList: vi.fn().mockResolvedValue({ items: [mockConfigData], total: 1 }),
    create: vi.fn().mockResolvedValue(mockConfigData),
    update: vi.fn().mockResolvedValue(mockConfigData),
@@ -126,8 +127,25 @@ describe("CrudConfigService", () => {
    });
 
    expect(result).toEqual(mockConfigData);
+   expect(dataService.getMany).toHaveBeenCalledTimes(1);
+   expect(sectionService.get).not.toHaveBeenCalled();
+   expect(dataService.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+   ["no row matches", []],
+   [
+    "sections of one name both hold the value",
+    [mockConfigData, { ...mockConfigData, id: "data-2" }],
+   ],
+  ])("should read the section first when %s", async (_case: string, rows: Array<IConfigData>) => {
+   vi.mocked(dataService.getMany).mockResolvedValueOnce(rows);
+
+   const result = await service.get({ name: "test-config", section: "test-section" });
+
+   expect(result).toEqual(mockConfigData);
    expect(sectionService.get).toHaveBeenCalledWith({ where: { name: "test-section" } });
-   expect(dataService.get).toHaveBeenCalled();
+   expect(dataService.get).toHaveBeenCalledTimes(1);
   });
 
   it("should use cache when enabled", async () => {
@@ -143,7 +161,7 @@ describe("CrudConfigService", () => {
    expect(cacheManager.get).toHaveBeenCalledWith(
     'crud-config:value:["test-section","test-config","test"]',
    );
-   expect(dataService.get).not.toHaveBeenCalled();
+   expect(dataService.getMany).not.toHaveBeenCalled();
   });
 
   it("should decrypt encrypted values", async () => {
@@ -151,7 +169,7 @@ describe("CrudConfigService", () => {
    const decryptedValue = "decrypted-value";
    const encryptedData = { ...mockConfigData, value: encryptedValue, isEncrypted: true };
 
-   vi.mocked(dataService.get).mockResolvedValueOnce(encryptedData);
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([encryptedData]);
    vi.mocked(cryptoUtility.decrypt).mockResolvedValue(decryptedValue);
 
    configOptions.encryptionOptions!.isEnabled = true;
@@ -170,7 +188,7 @@ describe("CrudConfigService", () => {
 
   it("should throw error when decryption key is missing", async () => {
    const encryptedData = { ...mockConfigData, isEncrypted: true };
-   vi.mocked(dataService.get).mockResolvedValueOnce(encryptedData);
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([encryptedData]);
 
    configOptions.encryptionOptions!.encryptionKey = undefined as any;
 
@@ -187,7 +205,7 @@ describe("CrudConfigService", () => {
 
   it("should keep the crypto error as cause of a decryption error", async () => {
    const decryptionError = new Error("Failed to decrypt value: bad tag");
-   vi.mocked(dataService.get).mockResolvedValueOnce({ ...mockConfigData, isEncrypted: true });
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([{ ...mockConfigData, isEncrypted: true }]);
    vi.mocked(cryptoUtility.decrypt).mockRejectedValueOnce(decryptionError);
 
    const error: unknown = await service
@@ -212,7 +230,7 @@ describe("CrudConfigService", () => {
 
   it("should keep the original error as cause of a fetching error", async () => {
    const databaseError = new Error("Database error");
-   vi.mocked(dataService.get).mockRejectedValueOnce(databaseError);
+   vi.mocked(dataService.getMany).mockRejectedValueOnce(databaseError);
 
    await expect(
     service.get({
@@ -228,7 +246,7 @@ describe("CrudConfigService", () => {
 
   it("should throw error when CryptoUtility is not available", async () => {
    const encryptedData = { ...mockConfigData, isEncrypted: true };
-   vi.mocked(dataService.get).mockResolvedValueOnce(encryptedData);
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([encryptedData]);
 
    service = new CrudConfigService(
     sectionService,
@@ -249,6 +267,7 @@ describe("CrudConfigService", () => {
 
   it("should not auto-create section when shouldAutoCreateSections is enabled", async () => {
    configOptions.shouldAutoCreateSections = true;
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([]);
    vi.mocked(sectionService.get).mockRejectedValueOnce(new NotFoundException());
 
    await expect(
@@ -263,6 +282,7 @@ describe("CrudConfigService", () => {
 
   it("should not auto-create section when shouldAutoCreateSections is disabled", async () => {
    configOptions.shouldAutoCreateSections = false;
+   vi.mocked(dataService.getMany).mockResolvedValueOnce([]);
    vi.mocked(sectionService.get).mockRejectedValueOnce(new NotFoundException());
 
    await expect(
@@ -282,7 +302,7 @@ describe("CrudConfigService", () => {
     environment: "production",
    });
 
-   expect(dataService.get).toHaveBeenCalledWith(
+   expect(dataService.getMany).toHaveBeenCalledWith(
     expect.objectContaining({
      where: expect.objectContaining({
       environment: "production",
@@ -316,7 +336,7 @@ describe("CrudConfigService", () => {
     shouldLoadSectionInfo: true,
    });
 
-   expect(dataService.get).toHaveBeenCalledWith(
+   expect(dataService.getMany).toHaveBeenCalledWith(
     expect.objectContaining({
      relations: { section: true },
     }),
@@ -905,11 +925,13 @@ describe("CrudConfigService", () => {
     id: options.where.name,
     name: options.where.name,
    })) as never);
-   vi.mocked(dataService.get).mockImplementation((async (options: any) => ({
-    ...mockConfigData,
-    name: options.where.name,
-    value: `${options.where.section.value}|${options.where.name}|${options.where.environment}`,
-   })) as never);
+   vi.mocked(dataService.getMany).mockImplementation((async (options: any) => [
+    {
+     ...mockConfigData,
+     name: options.where.name,
+     value: `${options.where.section.name.value}|${options.where.name}|${options.where.environment}`,
+    },
+   ]) as never);
   });
 
   it.each([
