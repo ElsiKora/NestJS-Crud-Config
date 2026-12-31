@@ -56,17 +56,17 @@ Whether you're managing API keys across different environments, storing feature 
 
 ## 🛠 Installation
 
-These docs describe the CrudConfig 5 contract: Automator 5, NestJS 12, TypeORM 1, ES modules only. Use the 5.x range, which also accepts the 5.0.0 prereleases:
+These docs describe the CrudConfig 6 contract: Automator 5 to 7, NestJS 12, TypeORM 1, ES modules only. An application that stays on 5.x installs `@elsikora/nestjs-crud-config@^5.1.3`:
 
 ```bash
 # npm
-npm install @elsikora/nestjs-crud-config@^5.0.0-0
+npm install @elsikora/nestjs-crud-config@^6.0.4
 
 # yarn
-yarn add @elsikora/nestjs-crud-config@^5.0.0-0
+yarn add @elsikora/nestjs-crud-config@^6.0.4
 
 # pnpm
-pnpm add @elsikora/nestjs-crud-config@^5.0.0-0
+pnpm add @elsikora/nestjs-crud-config@^6.0.4
 ```
 
 ### Prerequisites
@@ -74,13 +74,13 @@ pnpm add @elsikora/nestjs-crud-config@^5.0.0-0
 Node.js `^22.13.0 || >=24.11.0`. Install the required peer dependencies:
 
 ```bash
-npm install @elsikora/nestjs-crud-automator@^5.0.0-0 @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 typeorm@^1
+npm install @elsikora/nestjs-crud-automator@^7.0.0 @nestjs/common@^12 @nestjs/core@^12 @nestjs/typeorm@^12 typeorm@^1
 npm install @nestjs/passport@^12 @nestjs/platform-fastify@^12 @nestjs/swagger@^12 @nestjs/throttler class-transformer class-validator fastify lodash
 ```
 
 The package ships as ES modules only. CommonJS applications keep `require("@elsikora/nestjs-crud-config")`, which Node.js loads through `require(esm)`. Importing the package loads no `.env` file: set `NCC_LOG_LEVEL` in the environment, or load `.env` in the application, for example with `ConfigModule.forRoot()`.
 
-### Automator 5 and 6 compatibility
+### Automator compatibility
 
 CrudConfig takes `@elsikora/nestjs-crud-automator ^5.0.0 || ^6.0.0 || ^7.0.0`; Automator 6 is accepted from CrudConfig 6.0.2 and Automator 7 from 6.0.4. Automator 4 and older are not supported. From Automator 6 the generated list routes of the sections and the config data answer with `isTotalCountExact` too, and count at most 10,000 rows.
 
