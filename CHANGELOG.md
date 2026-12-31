@@ -1,3 +1,5 @@
+## [6.0.5](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.4...v6.0.5) (2026-12-31)
+
 ## [6.0.4](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.3...v6.0.4) (2026-12-30)
 
 ### Bug Fixes
