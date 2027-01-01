@@ -1,3 +1,4 @@
+import type { ScryptOptions } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, scryptSync } from "node:crypto";
 import { inspect } from "node:util";
@@ -15,9 +16,10 @@ vi.mock("node:crypto", async (importOriginal) => {
   password: string,
   salt: Buffer,
   keyLength: number,
+  options: ScryptOptions,
   callback: (error: Error | null, key: Buffer) => void,
  ): void => {
-  actual.scrypt(password, salt, keyLength, (error: Error | null, key: Buffer) => {
+  actual.scrypt(password, salt, keyLength, options, (error: Error | null, key: Buffer) => {
    if (key) derivedKeys.push(key);
    callback(error, key);
   });
@@ -36,6 +38,7 @@ function useSaltAsDerivedKey(delayFor: (index: number) => number = () => 0): voi
   _password: string,
   salt: Buffer,
   _keyLength: number,
+  _options: ScryptOptions,
   callback: (error: Error | null, key: Buffer) => void,
  ) => {
   const key = Buffer.from(salt);
@@ -43,6 +46,9 @@ function useSaltAsDerivedKey(delayFor: (index: number) => number = () => 0): voi
   setTimeout(() => callback(null, key), delayFor(calls++));
  }) as never);
 }
+
+const SCRYPT_OPTIONS = { blockSize: 8, cost: 16_384, maxmem: 33_554_432, parallelization: 1 };
+const CHANGED_DEFAULTS = { blockSize: 4, cost: 1024, maxmem: 1024, parallelization: 2 };
 
 // Produced by the unmodified 4.0.0 implementation with salt=0x01 and iv=0x02.
 const legacyCiphertext =
@@ -182,6 +188,7 @@ describe("CryptoUtility", () => {
     _password: string,
     _salt: Buffer,
     _keyLength: number,
+    _options: ScryptOptions,
     callback: (error: Error | null, key?: Buffer) => void,
    ) => {
     setImmediate(() => callback(derivationError));
@@ -229,6 +236,7 @@ describe("CryptoUtility", () => {
      _password: string,
      salt: Buffer,
      _keyLength: number,
+     _options: ScryptOptions,
      callback: (error: Error | null, key?: Buffer) => void,
     ) => {
      const key = Buffer.from(salt);
@@ -599,15 +607,37 @@ describe("CryptoUtility", () => {
    expect(derivedKeys.every((key) => key.every((byte) => byte === 0))).toBe(true);
   });
 
+  it("opens a value stored by an earlier version when Node.js changes its scrypt defaults", async () => {
+   const actual = await vi.importActual<typeof import("node:crypto")>("node:crypto");
+   vi.mocked(scrypt).mockImplementation(((
+    password: string,
+    salt: Buffer,
+    keyLength: number,
+    options: ScryptOptions,
+    callback: (error: Error | null, key: Buffer) => void,
+   ) => {
+    actual.scrypt(password, salt, keyLength, { ...CHANGED_DEFAULTS, ...options }, callback);
+   }) as never);
+
+   expect(await cryptoUtility.decrypt(legacyCiphertext, testKey)).toBe("legacy config value");
+  });
+
   it("preserves the legacy encrypted-value layout and scrypt parameters in both directions", async () => {
    expect(await cryptoUtility.decrypt(legacyCiphertext, testKey)).toBe("legacy config value");
-   expect(scrypt).toHaveBeenLastCalledWith(testKey, Buffer.alloc(32, 1), 32, expect.any(Function));
+   expect(scrypt).toHaveBeenLastCalledWith(
+    testKey,
+    Buffer.alloc(32, 1),
+    32,
+    SCRYPT_OPTIONS,
+    expect.any(Function),
+   );
 
    const combined = Buffer.from(await cryptoUtility.encrypt(testValue, testKey), "base64");
    expect(scrypt).toHaveBeenLastCalledWith(
     testKey,
     combined.subarray(0, 32),
     32,
+    SCRYPT_OPTIONS,
     expect.any(Function),
    );
    const key = scryptSync(testKey, combined.subarray(0, 32), 32);
