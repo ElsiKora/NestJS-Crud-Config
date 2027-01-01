@@ -1,3 +1,9 @@
+## [6.0.6](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.5...v6.0.6) (2027-01-01)
+
+### Bug Fixes
+
+- **crypto:** name the scrypt parameters of stored values ([a79ef1d](https://github.com/ElsiKora/NestJS-Crud-Config/commit/a79ef1d6bc7dd0f6aa27fc1f1cf48ca50efa4d33))
+
 ## [6.0.5](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.4...v6.0.5) (2026-12-31)
 
 ## [6.0.4](https://github.com/ElsiKora/NestJS-Crud-Config/compare/v6.0.3...v6.0.4) (2026-12-30)
