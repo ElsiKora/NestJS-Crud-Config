@@ -9,6 +9,9 @@ vi.mock("node:crypto", async (importOriginal) => {
  return { ...actual, scryptSync: vi.fn(actual.scryptSync) };
 });
 
+const SCRYPT_OPTIONS = { blockSize: 8, cost: 16_384, maxmem: 33_554_432, parallelization: 1 };
+const CHANGED_DEFAULTS = { blockSize: 4, cost: 1024, maxmem: 1024, parallelization: 2 };
+
 // Produced by the unmodified 4.0.0 implementation with salt=0x01 and iv=0x02.
 const legacyCiphertext =
  "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQECAgICAgICAgICAgICAgICsIYcoM5yqm82ci8Dt67ddwshX839pWg9YvwYzYJ3ggSkof4=";
@@ -309,11 +312,31 @@ describe("CryptoUtility", () => {
    }
   });
 
+  it("opens a value stored by an earlier version when Node.js changes its scrypt defaults", async () => {
+   const actual = await vi.importActual<typeof import("node:crypto")>("node:crypto");
+   vi.mocked(scryptSync).mockImplementation((password, salt, keyLength, options) =>
+    actual.scryptSync(password, salt, keyLength, { ...CHANGED_DEFAULTS, ...options }),
+   );
+
+   expect(cryptoUtility.decrypt(legacyCiphertext, testKey)).toBe("legacy config value");
+  });
+
   it("preserves the legacy encrypted-value layout and scrypt parameters in both directions", () => {
    expect(cryptoUtility.decrypt(legacyCiphertext, testKey)).toBe("legacy config value");
-   expect(scryptSync).toHaveBeenLastCalledWith(testKey, Buffer.alloc(32, 1), 32);
+   expect(scryptSync).toHaveBeenLastCalledWith(
+    testKey,
+    Buffer.alloc(32, 1),
+    32,
+    SCRYPT_OPTIONS,
+   );
 
    const combined = Buffer.from(cryptoUtility.encrypt(testValue, testKey), "base64");
+   expect(scryptSync).toHaveBeenLastCalledWith(
+    testKey,
+    combined.subarray(0, 32),
+    32,
+    SCRYPT_OPTIONS,
+   );
    const key = scryptSync(testKey, combined.subarray(0, 32), 32);
    const decipher = createDecipheriv("aes-256-gcm", key, combined.subarray(32, 48));
    decipher.setAuthTag(combined.subarray(48, 64));

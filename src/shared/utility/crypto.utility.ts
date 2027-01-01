@@ -1,4 +1,4 @@
-import type { CipherGCM, DecipherGCM } from "node:crypto";
+import type { CipherGCM, DecipherGCM, ScryptOptions } from "node:crypto";
 
 import type { OnModuleDestroy } from "@nestjs/common";
 import type { IConfigOptions } from "@shared/interface/config/options.interface";
@@ -9,6 +9,20 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { CRYPTO_CONSTANT } from "@shared/constant/crypto.constant";
 import { TOKEN_CONSTANT } from "@shared/constant/token.constant";
 import { LRUCache } from "lru-cache";
+
+// The stored value holds no derivation parameters, so these must never change: another cost derives another key and no
+// stored secret opens. They are the scrypt defaults of Node.js that every earlier version used, the memory limit included.
+const SCRYPT_BLOCK_SIZE: number = 8;
+const SCRYPT_COST: number = 16_384;
+const SCRYPT_MAXIMUM_MEMORY: number = 33_554_432;
+const SCRYPT_PARALLELIZATION: number = 1;
+
+const SCRYPT_OPTIONS: ScryptOptions = {
+ blockSize: SCRYPT_BLOCK_SIZE,
+ cost: SCRYPT_COST,
+ maxmem: SCRYPT_MAXIMUM_MEMORY,
+ parallelization: SCRYPT_PARALLELIZATION,
+};
 
 /**
  * Utility class for encrypting and decrypting configuration values
@@ -72,7 +86,9 @@ export class CryptoUtility implements OnModuleDestroy {
     encryptionKey === this.currentEncryptionKey
      ? this.DERIVED_KEY_CACHE?.peek(saltIdentity)
      : undefined;
-   const key: Buffer = cachedKey ?? scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH);
+
+   const key: Buffer =
+    cachedKey ?? scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH, SCRYPT_OPTIONS);
 
    if (!cachedKey) uncachedKey = key;
 
@@ -121,7 +137,7 @@ export class CryptoUtility implements OnModuleDestroy {
   */
  public encrypt(value: string, encryptionKey: string): string {
   const salt: Buffer = randomBytes(CRYPTO_CONSTANT.SALT_LENGTH);
-  const key: Buffer = scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH);
+  const key: Buffer = scryptSync(encryptionKey, salt, CRYPTO_CONSTANT.KEY_LENGTH, SCRYPT_OPTIONS);
 
   try {
    const iv: Buffer = randomBytes(CRYPTO_CONSTANT.IV_LENGTH);
